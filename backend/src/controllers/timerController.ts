@@ -12,28 +12,39 @@ function getTodayDateString(d: Date = new Date()): string {
 }
 
 async function recalculateTaskActualHours(taskId: mongoose.Types.ObjectId | string): Promise<number> {
+  const task = await WorkAssignment.findById(taskId);
+  if (!task) return 0;
+
   const timeEntries = await TimeEntry.find({
     task: taskId,
     status: 'STOPPED',
   });
 
-  const totalSeconds = timeEntries.reduce((sum, te) => sum + (te.durationSeconds || 0), 0);
-  const actualHours = Number((totalSeconds / 3600).toFixed(2));
-
-  const task = await WorkAssignment.findById(taskId);
-  if (task) {
-    task.totalTimeSpentSeconds = totalSeconds;
-    task.actualHours = actualHours;
-    const est = task.estimatedHours || 0;
-    if (est > 0 && actualHours > est) {
-      task.isOverrun = true;
-      task.overrunHours = Number((actualHours - est).toFixed(2));
-    } else {
-      task.isOverrun = false;
-      task.overrunHours = 0;
+  const teSeconds = timeEntries.reduce((sum, te) => sum + (te.durationSeconds || 0), 0);
+  
+  // Preserve manual adjustments and direct totalTimeSpentSeconds if present
+  let totalSeconds = teSeconds;
+  if (task.timeAdjustments && task.timeAdjustments.length > 0) {
+    const lastAdj = task.timeAdjustments[task.timeAdjustments.length - 1];
+    if (lastAdj && typeof lastAdj.newSeconds === 'number') {
+      totalSeconds = Math.max(teSeconds, lastAdj.newSeconds);
     }
-    await task.save();
+  } else if (task.totalTimeSpentSeconds && task.totalTimeSpentSeconds > totalSeconds) {
+    totalSeconds = task.totalTimeSpentSeconds;
   }
+
+  const actualHours = Number((totalSeconds / 3600).toFixed(2));
+  task.totalTimeSpentSeconds = totalSeconds;
+  task.actualHours = actualHours;
+  const est = task.estimatedHours || 0;
+  if (est > 0 && actualHours > est) {
+    task.isOverrun = true;
+    task.overrunHours = Number((actualHours - est).toFixed(2));
+  } else {
+    task.isOverrun = false;
+    task.overrunHours = 0;
+  }
+  await task.save();
 
   return actualHours;
 }

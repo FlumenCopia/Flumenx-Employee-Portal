@@ -222,7 +222,7 @@ export async function getReportsData(req: Request, res: Response): Promise<void>
           const completedTasks = tasks.filter((t) => ['Completed', 'Approved', 'Published'].includes(t.status)).length;
           const pendingTasks = totalTasks - completedTasks;
           const estHours = tasks.reduce((sum, t) => sum + (t.estimatedHours || 0), 0);
-          const actHours = tasks.reduce((sum, t) => sum + (t.actualHours || 0), 0);
+          const actHours = tasks.reduce((sum, t) => sum + Math.max(t.actualHours || 0, Number(((t.totalTimeSpentSeconds || 0) / 3600).toFixed(2))), 0);
           const overrunTasks = tasks.filter((t) => t.isOverrun).length;
 
           const teQuery: any = { client: c._id, isBillable: true, status: 'STOPPED' };

@@ -936,6 +936,15 @@ export async function stopTaskTimer(req: Request, res: Response): Promise<void> 
   });
 
   assignment.totalTimeSpentSeconds = (assignment.totalTimeSpentSeconds || 0) + durationSeconds;
+  assignment.actualHours = Number((assignment.totalTimeSpentSeconds / 3600).toFixed(2));
+  const est = assignment.estimatedHours || 0;
+  if (est > 0 && assignment.actualHours > est) {
+    assignment.isOverrun = true;
+    assignment.overrunHours = Number((assignment.actualHours - est).toFixed(2));
+  } else {
+    assignment.isOverrun = false;
+    assignment.overrunHours = 0;
+  }
   assignment.activeTimer = null;
 
   await assignment.save();
@@ -1822,6 +1831,37 @@ export async function adjustTaskTime(req: Request, res: Response): Promise<void>
   });
 
   await assignment.save();
+
+  // Create corresponding TimeEntry so timer engine & client reports remain 100% synced
+  try {
+    const deltaSeconds = targetSeconds - previousSeconds;
+    if (deltaSeconds > 0) {
+      const { TimeEntry } = await import('../models/TimeEntry.js');
+      const ownEmp = req.user ? await getEmployeeForUser(req.user) : null;
+      const empId = assignment.employee || (ownEmp ? ownEmp._id : null);
+      if (empId) {
+        const now = new Date();
+        await TimeEntry.create({
+          employee: empId,
+          user: req.user?._id || null,
+          client: assignment.client || null,
+          project: assignment.project || null,
+          task: assignment._id,
+          startTime: now,
+          endTime: new Date(now.getTime() + deltaSeconds * 1000),
+          durationSeconds: deltaSeconds,
+          status: 'STOPPED',
+          isManualEntry: true,
+          description: `Adjustment in Command Center: ${String(reason).trim()}`,
+          isBillable: true,
+          entryDate: now.toISOString().split('T')[0],
+        });
+      }
+    }
+  } catch (err) {
+    // Non-blocking sync error
+  }
+
   res.json(assignment);
 }
 
