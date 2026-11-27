@@ -8,7 +8,9 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Download,
   ExternalLink,
+  FileSpreadsheet,
   FileText,
   Filter,
   FolderOpen,
@@ -360,6 +362,111 @@ export function ClientTasksPage({ role }: Props) {
     return map;
   }, [filteredTasks, clients]);
 
+  const exportTasksCSV = () => {
+    if (filteredTasks.length === 0) {
+      toast.error("No tasks match the current filter to export.");
+      return;
+    }
+    const headers = [
+      "Client",
+      "Task Code",
+      "Master Deliverable / Task Title",
+      "Department",
+      "Assigned To",
+      "Priority",
+      "Status",
+      "Completed Units",
+      "Total Units",
+      "Unit Type",
+      "Due Date",
+      "Actual Hours Spent",
+    ];
+
+    const rows = filteredTasks.map((t) => [
+      t.client_name || "General",
+      t.code || "N/A",
+      `"${(t.title || "").replace(/"/g, '""')}"`,
+      t.department_category || "General",
+      (t as any).assigned_to_name || (t as any).assignee_name || (t as any).assigned_to?.name || "Unassigned",
+      t.priority || "Normal",
+      t.status || "Assigned",
+      t.completed_quantity || 0,
+      t.assigned_quantity || 1,
+      t.unit || "Units",
+      t.due_date ? t.due_date.slice(0, 10) : "N/A",
+      (t as any).actual_hours || ((t as any).total_time_spent ? Math.round(((t as any).total_time_spent / 3600) * 10) / 10 : 0),
+    ]);
+
+    let csv = headers.join(",") + "\n" + rows.map((r) => r.join(",")).join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `FLUMENX_CLIENT_TASKS_${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    toast.success(`Exported ${filteredTasks.length} tasks successfully.`);
+  };
+
+  const exportClientSummaryCSV = () => {
+    if (clients.length === 0) {
+      toast.error("No client data available to export.");
+      return;
+    }
+    const headers = [
+      "Client Name",
+      "Client Code",
+      "Total Master Tasks",
+      "Completed Tasks",
+      "Pending / In Progress",
+      "Total Delivered Units",
+      "Total Target Units",
+      "Progress %",
+    ];
+
+    const summaryMap = new Map<string, { total: number; completed: number; pending: number; unitsDelivered: number; unitsTarget: number }>();
+
+    filteredTasks.forEach((t) => {
+      const cName = t.client_name || "General";
+      const existing = summaryMap.get(cName) || { total: 0, completed: 0, pending: 0, unitsDelivered: 0, unitsTarget: 0 };
+      existing.total += 1;
+      const isDone = t.status === "Completed" || t.status === "Published" || t.status === "Approved";
+      if (isDone) existing.completed += 1;
+      else existing.pending += 1;
+      existing.unitsDelivered += Number(t.completed_quantity || 0);
+      existing.unitsTarget += Number(t.assigned_quantity || 1);
+      summaryMap.set(cName, existing);
+    });
+
+    const rows: string[][] = [];
+    summaryMap.forEach((data, clientName) => {
+      const clientObj = clients.find((c) => c.name === clientName) as any;
+      const progress = data.unitsTarget > 0 ? Math.round((data.unitsDelivered / data.unitsTarget) * 100) : 0;
+      rows.push([
+        `"${clientName.replace(/"/g, '""')}"`,
+        clientObj?.client_code || clientObj?.code || "N/A",
+        String(data.total),
+        String(data.completed),
+        String(data.pending),
+        String(data.unitsDelivered),
+        String(data.unitsTarget),
+        `${progress}%`,
+      ]);
+    });
+
+    let csv = headers.join(",") + "\n" + rows.map((r) => r.join(",")).join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `FLUMENX_CLIENT_SUMMARY_${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    toast.success(`Exported summary for ${rows.length} clients.`);
+  };
+
   return (
     <>
       <div style={{ padding: "0 4px" }}>
@@ -368,6 +475,67 @@ export function ClientTasksPage({ role }: Props) {
           subtitle="Unified matrix of client master deliverable pipelines, priority queues, task attachments, and deliverable deadlines."
           action={
             <div style={{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap" }}>
+              <button
+                onClick={exportTasksCSV}
+                title="Download detailed client tasks & deliverables report as CSV / Excel"
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "6px",
+                  padding: "8px 14px",
+                  borderRadius: "8px",
+                  border: "1px solid #10B981",
+                  background: "#ECFDF5",
+                  color: "#065F46",
+                  fontSize: "13px",
+                  fontWeight: 700,
+                  cursor: "pointer",
+                  boxShadow: "0 1px 3px rgba(16,185,129,0.15)",
+                }}
+              >
+                <Download size={15} /> Export Tasks CSV
+              </button>
+
+              <button
+                onClick={exportClientSummaryCSV}
+                title="Download high-level client deliverable & progress summary as CSV"
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "6px",
+                  padding: "8px 14px",
+                  borderRadius: "8px",
+                  border: "1px solid #3B82F6",
+                  background: "#EFF6FF",
+                  color: "#1E40AF",
+                  fontSize: "13px",
+                  fontWeight: 700,
+                  cursor: "pointer",
+                }}
+              >
+                <FileSpreadsheet size={15} /> Client Summary CSV
+              </button>
+
+              <a
+                href="/reports"
+                title="Open Enterprise Reports Center"
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "6px",
+                  padding: "8px 14px",
+                  borderRadius: "8px",
+                  border: "1px solid var(--border, #DCE3E0)",
+                  background: "var(--panel, #ffffff)",
+                  color: "var(--color-text, #18231F)",
+                  fontSize: "13px",
+                  fontWeight: 600,
+                  textDecoration: "none",
+                }}
+              >
+                <ExternalLink size={15} /> Reports Center
+              </a>
+
               <button
                 onClick={() => setCreateModalOpen(true)}
                 style={{
