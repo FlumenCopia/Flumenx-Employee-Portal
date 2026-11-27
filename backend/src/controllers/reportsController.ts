@@ -135,13 +135,44 @@ export async function getReportsData(req: Request, res: Response): Promise<void>
     // 2. WORK & TASKS PERFORMANCE REPORT
     else if (type === 'work') {
       reportTitle = 'Deliverables & Task Performance Report';
-      headers = ['Task Title', 'Client', 'Project', 'Assigned To', 'Dept Category', 'Status', 'Priority', 'Est (hrs)', 'Actual (hrs)', 'Overrun', 'Due Date'];
+      headers = [
+        'Client',
+        'Task Code',
+        'Deliverable Title',
+        'Department',
+        'Assigned Person',
+        'Assign Date',
+        'Due Date',
+        'Task Done By',
+        'Completion Date',
+        'Status',
+        'Priority',
+        'Progress Units',
+        'Est Hours',
+        'Actual Hours',
+        'Time Logged',
+        'Overrun',
+      ];
 
       const query: any = {};
-      if (clientId) query.client = clientId;
+      if (clientId && clientId !== 'all') query.client = clientId;
       if (targetEmpFilter) query.employee = targetEmpFilter;
-      if (department) query.departmentCategory = department;
-      if (year && !isNaN(parseInt(year, 10))) {
+      if (department && department !== 'all') query.departmentCategory = department;
+
+      if (startD && endD) {
+        query.$or = [
+          { dueDate: { $gte: startD, $lte: endD } },
+          { assignedDate: { $gte: startD, $lte: endD } },
+          { createdAt: { $gte: startD, $lte: endD } },
+          { completedAt: { $gte: startD, $lte: endD } },
+        ];
+      } else if (startD) {
+        query.$or = [
+          { dueDate: { $gte: startD } },
+          { assignedDate: { $gte: startD } },
+          { createdAt: { $gte: startD } },
+        ];
+      } else if (year && !isNaN(parseInt(year, 10))) {
         const y = parseInt(year, 10);
         query.createdAt = {
           $gte: new Date(`${y}-01-01T00:00:00.000+05:30`),
@@ -150,53 +181,71 @@ export async function getReportsData(req: Request, res: Response): Promise<void>
       }
 
       const assignments = await WorkAssignment.find(query)
-        .populate('client', 'name companyName')
+        .populate('client', 'name companyName clientCode')
         .populate('project', 'name')
         .populate('employee', 'name employeeCode department')
-        .sort({ createdAt: -1 })
-        .limit(1000);
+        .populate('reviewedBy', 'name username')
+        .sort({ dueDate: -1, createdAt: -1 })
+        .limit(2000);
 
       let completedTasks = 0;
       let pendingTasks = 0;
       let totalEstHours = 0;
       let totalActualHours = 0;
       let totalOverrunTasks = 0;
+      let totalDeliveredUnits = 0;
+      let totalTargetUnits = 0;
 
       rows = assignments.map((a: any) => {
         const client = a.client || {};
-        const project = a.project || {};
         const emp = a.employee || {};
         const isDone = ['approved', 'completed', 'published'].includes((a.status || '').toLowerCase().trim());
         if (isDone) completedTasks++;
         else pendingTasks++;
 
         const est = a.estimatedHours || 0;
-        const act = a.actualHours || 0;
+        const totalSecs = a.totalTimeSpentSeconds || 0;
+        const act = Math.max(a.actualHours || 0, Number((totalSecs / 3600).toFixed(2)));
         totalEstHours += est;
         totalActualHours += act;
+        totalDeliveredUnits += (a.completedQuantity || 0);
+        totalTargetUnits += (a.assignedQuantity || 1);
         if (a.isOverrun) totalOverrunTasks++;
 
+        const assignDateStr = a.assignedDate ? new Date(a.assignedDate).toISOString().split('T')[0] : (a.createdAt ? new Date(a.createdAt).toISOString().split('T')[0] : 'N/A');
+        const dueDateStr = a.dueDate ? new Date(a.dueDate).toISOString().split('T')[0] : 'N/A';
+        const completedDateStr = a.completedAt ? new Date(a.completedAt).toISOString().split('T')[0] : (isDone && a.updatedAt ? new Date(a.updatedAt).toISOString().split('T')[0] : 'In Progress');
+        const doneByStr = isDone ? (emp.name || 'Staff') : 'Pending';
+
         return {
-          task_title: a.title || 'Untitled Task',
           client: client.companyName || client.name || 'N/A',
-          project: project.name || 'General / Direct Task',
-          assigned_to: emp.name || 'Unassigned',
-          department_category: a.departmentCategory || emp.department || 'General',
+          task_code: a.code || 'N/A',
+          task_title: a.title || 'Untitled Task',
+          department: a.departmentCategory || emp.department || 'General',
+          assigned_person: emp.name || 'Unassigned',
+          assign_date: assignDateStr,
+          due_date: dueDateStr,
+          task_done_by: doneByStr,
+          completion_date: completedDateStr,
           status: (a.status || 'Assigned').toUpperCase(),
           priority: (a.priority || 'Normal').toUpperCase(),
+          progress_units: `${a.completedQuantity || 0} / ${a.assignedQuantity || 1} ${a.unit || 'Units'}`,
           estimated_hours: est,
           actual_hours: act,
+          time_logged: `${Math.floor(totalSecs / 3600)}h ${Math.floor((totalSecs % 3600) / 60)}m`,
           is_overrun: a.isOverrun ? 'YES' : 'NO',
-          due_date: a.dueDate ? new Date(a.dueDate).toISOString().split('T')[0] : 'N/A',
         };
       });
 
       summary = {
+        timePeriod: startD && endD ? `${startDate} to ${endDate}` : (year ? `Year ${year}` : 'All Time'),
         totalTasks: rows.length,
         completedTasks,
         pendingTasks,
-        totalEstHours,
-        totalActualHours,
+        totalEstHours: Math.round(totalEstHours * 10) / 10,
+        totalActualHours: Math.round(totalActualHours * 10) / 10,
+        totalDeliveredUnits,
+        totalTargetUnits,
         totalOverrunTasks,
         completionRate: rows.length > 0 ? Math.round((completedTasks / rows.length) * 100) : 0,
       };
@@ -207,7 +256,8 @@ export async function getReportsData(req: Request, res: Response): Promise<void>
       reportTitle = 'Client Project & Work Utilization Report';
       headers = ['Client Name', 'Total Projects', 'Total Tasks', 'Completed Tasks', 'Pending Tasks', 'Est Hours', 'Actual Hours', 'Billable Hours', 'Overrun Tasks'];
 
-      const clients = await Client.find().sort({ name: 1 });
+      const clientQuery: any = (clientId && clientId !== 'all') ? { _id: clientId } : {};
+      const clients = await Client.find(clientQuery).sort({ name: 1 });
       const { Project } = await import('../models/Project.js');
       const { TimeEntry } = await import('../models/TimeEntry.js');
 
@@ -216,6 +266,15 @@ export async function getReportsData(req: Request, res: Response): Promise<void>
           const projectsCount = await Project.countDocuments({ client: c._id });
           const taskQuery: any = { client: c._id };
           if (targetEmpFilter) taskQuery.employee = targetEmpFilter;
+          if (department && department !== 'all') taskQuery.departmentCategory = department;
+          if (startD && endD) {
+            taskQuery.$or = [
+              { dueDate: { $gte: startD, $lte: endD } },
+              { assignedDate: { $gte: startD, $lte: endD } },
+              { createdAt: { $gte: startD, $lte: endD } },
+              { completedAt: { $gte: startD, $lte: endD } },
+            ];
+          }
           const tasks = await WorkAssignment.find(taskQuery);
 
           const totalTasks = tasks.length;
@@ -227,6 +286,9 @@ export async function getReportsData(req: Request, res: Response): Promise<void>
 
           const teQuery: any = { client: c._id, isBillable: true, status: 'STOPPED' };
           if (targetEmpFilter) teQuery.employee = targetEmpFilter;
+          if (startD && endD) {
+            teQuery.startTime = { $gte: startD, $lte: endD };
+          }
           const billableEntries = await TimeEntry.find(teQuery);
           const billableSeconds = billableEntries.reduce((sum, te) => sum + (te.durationSeconds || 0), 0);
           const billableHours = Number((billableSeconds / 3600).toFixed(2));
@@ -246,10 +308,13 @@ export async function getReportsData(req: Request, res: Response): Promise<void>
       );
 
       summary = {
+        timePeriod: startD && endD ? `${startDate} to ${endDate}` : 'All Time',
         totalClients: clients.length,
         totalProjects: rows.reduce((s, r) => s + r.total_projects, 0),
         totalTasks: rows.reduce((s, r) => s + r.total_tasks, 0),
-        totalHours: rows.reduce((s, r) => s + r.actual_hours, 0),
+        totalCompletedTasks: rows.reduce((s, r) => s + r.completed_tasks, 0),
+        totalActualHours: Math.round(rows.reduce((s, r) => s + r.actual_hours, 0) * 10) / 10,
+        totalBillableHours: Math.round(rows.reduce((s, r) => s + r.billable_hours, 0) * 10) / 10,
       };
     }
 
