@@ -47,26 +47,41 @@ export async function getReportsData(req: Request, res: Response): Promise<void>
   const ownEmployee = await Employee.findOne({ user: user._id });
   let targetEmpFilter: any = null;
 
+  const isClientScopedReport = (type === 'work' || type === 'client_summary') && req.query.clientId && req.query.clientId !== 'all';
+  const hasClientAccess = isSuperadmin || Boolean(permissions.CLIENTS?.canView) || Boolean(permissions.TASKS?.canView) || user.role === 'TEAM_LEAD';
+
   if (!isAllScope) {
-    if ((reportsScope === 'TEAM' || reportsScope === 'DEPARTMENT') && ownEmployee?.department) {
+    if (isClientScopedReport && hasClientAccess) {
+      // When querying client tasks/deliverables to give to a client, allow seeing all tasks for that client
+      // unless employeeId is explicitly filtered by the caller
+      if (req.query.employeeId && req.query.employeeId !== 'all') {
+        targetEmpFilter = req.query.employeeId;
+      }
+    } else if ((reportsScope === 'TEAM' || reportsScope === 'DEPARTMENT') && ownEmployee?.department) {
       const deptRegex = new RegExp(`^${ownEmployee.department.trim()}$`, 'i');
       const teamEmployees = await Employee.find({ department: deptRegex }).select('_id');
       const teamEmpIds = teamEmployees.map((e) => e._id.toString());
-      if (req.query.employeeId && teamEmpIds.includes(req.query.employeeId as string)) {
-        targetEmpFilter = req.query.employeeId;
-      } else if (!req.query.employeeId) {
-        targetEmpFilter = { $in: teamEmpIds };
-      } else {
-        res.status(403).json({ detail: 'Permission denied. You can only view reports for your assigned department/team.' });
-        return;
+      if (req.query.employeeId && req.query.employeeId !== 'all') {
+        if (teamEmpIds.includes(req.query.employeeId as string) || isClientScopedReport) {
+          targetEmpFilter = req.query.employeeId;
+        } else {
+          res.status(403).json({ detail: 'Permission denied. You can only view reports for your assigned department/team.' });
+          return;
+        }
+      } else if (!req.query.employeeId || req.query.employeeId === 'all') {
+        if (!isClientScopedReport) {
+          targetEmpFilter = { $in: teamEmpIds };
+        }
       }
     } else if (ownEmployee) {
-      targetEmpFilter = ownEmployee._id;
+      if (!isClientScopedReport || !hasClientAccess) {
+        targetEmpFilter = ownEmployee._id;
+      }
     } else {
       res.status(403).json({ detail: 'No linked employee profile found for self report view.' });
       return;
     }
-  } else if (req.query.employeeId) {
+  } else if (req.query.employeeId && req.query.employeeId !== 'all') {
     targetEmpFilter = req.query.employeeId;
   }
 
@@ -154,31 +169,98 @@ export async function getReportsData(req: Request, res: Response): Promise<void>
         'Overrun',
       ];
 
-      const query: any = {};
-      if (clientId && clientId !== 'all') query.client = clientId;
-      if (targetEmpFilter) query.employee = targetEmpFilter;
-      if (department && department !== 'all') query.departmentCategory = department;
+      const dateMode = (req.query.dateMode as string) || 'any';
+      const statusParam = req.query.status as string;
+      const priorityParam = req.query.priority as string;
+      const searchParam = (req.query.search as string) || (req.query.q as string);
+
+      const andClauses: any[] = [];
+
+      if (clientId && clientId !== 'all') {
+        andClauses.push({ client: clientId });
+      }
+      if (targetEmpFilter) {
+        andClauses.push({ employee: targetEmpFilter });
+      }
+
+      if (department && department !== 'all') {
+        const deptEmployees = await Employee.find({
+          department: new RegExp(`^${(department as string).trim()}$`, 'i'),
+        }).select('_id');
+        const deptEmpIds = deptEmployees.map((e) => e._id);
+        andClauses.push({
+          $or: [
+            { departmentCategory: new RegExp(`^${(department as string).trim()}$`, 'i') },
+            { employee: { $in: deptEmpIds } },
+          ],
+        });
+      }
+
+      if (statusParam && statusParam !== 'all') {
+        andClauses.push({ status: new RegExp(`^${statusParam.trim()}$`, 'i') });
+      }
+
+      if (priorityParam && priorityParam !== 'all') {
+        andClauses.push({ priority: new RegExp(`^${priorityParam.trim()}$`, 'i') });
+      }
+
+      if (searchParam && searchParam.trim()) {
+        const sRegex = new RegExp(searchParam.trim(), 'i');
+        andClauses.push({
+          $or: [
+            { title: sRegex },
+            { code: sRegex },
+            { description: sRegex },
+            { note: sRegex },
+          ],
+        });
+      }
 
       if (startD && endD) {
-        query.$or = [
-          { dueDate: { $gte: startD, $lte: endD } },
-          { assignedDate: { $gte: startD, $lte: endD } },
-          { createdAt: { $gte: startD, $lte: endD } },
-          { completedAt: { $gte: startD, $lte: endD } },
-        ];
+        if (dateMode === 'dueDate') {
+          andClauses.push({ dueDate: { $gte: startD, $lte: endD } });
+        } else if (dateMode === 'assignDate') {
+          andClauses.push({ assignedDate: { $gte: startD, $lte: endD } });
+        } else if (dateMode === 'completionDate') {
+          andClauses.push({ completedAt: { $gte: startD, $lte: endD } });
+        } else {
+          andClauses.push({
+            $or: [
+              { dueDate: { $gte: startD, $lte: endD } },
+              { assignedDate: { $gte: startD, $lte: endD } },
+              { createdAt: { $gte: startD, $lte: endD } },
+              { completedAt: { $gte: startD, $lte: endD } },
+            ],
+          });
+        }
       } else if (startD) {
-        query.$or = [
-          { dueDate: { $gte: startD } },
-          { assignedDate: { $gte: startD } },
-          { createdAt: { $gte: startD } },
-        ];
+        if (dateMode === 'dueDate') {
+          andClauses.push({ dueDate: { $gte: startD } });
+        } else if (dateMode === 'assignDate') {
+          andClauses.push({ assignedDate: { $gte: startD } });
+        } else if (dateMode === 'completionDate') {
+          andClauses.push({ completedAt: { $gte: startD } });
+        } else {
+          andClauses.push({
+            $or: [
+              { dueDate: { $gte: startD } },
+              { assignedDate: { $gte: startD } },
+              { createdAt: { $gte: startD } },
+              { completedAt: { $gte: startD } },
+            ],
+          });
+        }
       } else if (year && !isNaN(parseInt(year, 10))) {
         const y = parseInt(year, 10);
-        query.createdAt = {
-          $gte: new Date(`${y}-01-01T00:00:00.000+05:30`),
-          $lte: new Date(`${y}-12-31T23:59:59.999+05:30`),
-        };
+        andClauses.push({
+          createdAt: {
+            $gte: new Date(`${y}-01-01T00:00:00.000+05:30`),
+            $lte: new Date(`${y}-12-31T23:59:59.999+05:30`),
+          },
+        });
       }
+
+      const query = andClauses.length > 0 ? { $and: andClauses } : {};
 
       const assignments = await WorkAssignment.find(query)
         .populate('client', 'name companyName clientCode')
@@ -186,7 +268,7 @@ export async function getReportsData(req: Request, res: Response): Promise<void>
         .populate('employee', 'name employeeCode department')
         .populate('reviewedBy', 'name username')
         .sort({ dueDate: -1, createdAt: -1 })
-        .limit(2000);
+        .limit(3000);
 
       let completedTasks = 0;
       let pendingTasks = 0;
@@ -218,11 +300,14 @@ export async function getReportsData(req: Request, res: Response): Promise<void>
         const doneByStr = isDone ? (emp.name || 'Staff') : 'Pending';
 
         return {
+          id: a._id,
           client: client.companyName || client.name || 'N/A',
+          client_id: a.client?._id || a.client || null,
           task_code: a.code || 'N/A',
           task_title: a.title || 'Untitled Task',
           department: a.departmentCategory || emp.department || 'General',
           assigned_person: emp.name || 'Unassigned',
+          employee_id: emp._id || null,
           assign_date: assignDateStr,
           due_date: dueDateStr,
           task_done_by: doneByStr,
@@ -233,6 +318,7 @@ export async function getReportsData(req: Request, res: Response): Promise<void>
           estimated_hours: est,
           actual_hours: act,
           time_logged: `${Math.floor(totalSecs / 3600)}h ${Math.floor((totalSecs % 3600) / 60)}m`,
+          time_seconds: totalSecs,
           is_overrun: a.isOverrun ? 'YES' : 'NO',
         };
       });
@@ -266,14 +352,29 @@ export async function getReportsData(req: Request, res: Response): Promise<void>
           const projectsCount = await Project.countDocuments({ client: c._id });
           const taskQuery: any = { client: c._id };
           if (targetEmpFilter) taskQuery.employee = targetEmpFilter;
-          if (department && department !== 'all') taskQuery.departmentCategory = department;
-          if (startD && endD) {
+          if (department && department !== 'all') {
+            const deptEmployees = await Employee.find({
+              department: new RegExp(`^${(department as string).trim()}$`, 'i'),
+            }).select('_id');
+            const deptEmpIds = deptEmployees.map((e) => e._id);
             taskQuery.$or = [
+              { departmentCategory: new RegExp(`^${(department as string).trim()}$`, 'i') },
+              { employee: { $in: deptEmpIds } },
+            ];
+          }
+          if (startD && endD) {
+            const dateOr = [
               { dueDate: { $gte: startD, $lte: endD } },
               { assignedDate: { $gte: startD, $lte: endD } },
               { createdAt: { $gte: startD, $lte: endD } },
               { completedAt: { $gte: startD, $lte: endD } },
             ];
+            if (taskQuery.$or) {
+              taskQuery.$and = [{ $or: taskQuery.$or }, { $or: dateOr }];
+              delete taskQuery.$or;
+            } else {
+              taskQuery.$or = dateOr;
+            }
           }
           const tasks = await WorkAssignment.find(taskQuery);
 

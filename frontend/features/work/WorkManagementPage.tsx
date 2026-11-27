@@ -3,7 +3,7 @@
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { BriefcaseBusiness, CheckCircle2, CheckSquare, Clock, Copy, Globe, Kanban, List, Pencil, Plus, RotateCw, Search, SlidersHorizontal, Trash2, Building2, Calendar, User, MessageSquare, RotateCcw, Zap, Sparkles } from "lucide-react";
+import { BriefcaseBusiness, CheckCircle2, CheckSquare, Clock, Copy, Globe, Kanban, List, Pencil, Plus, RotateCw, Search, SlidersHorizontal, Trash2, Building2, Calendar, User, MessageSquare, RotateCcw, Zap, Sparkles, Download, FileSpreadsheet, Printer, CalendarDays } from "lucide-react";
 import { ApiError, api } from "@/lib/api";
 import type { Client, DepartmentItem, Paginated, WorkAssignment, WorkDeliverable, WorkEmployeeOption, WorkReviewerOption, WorkPriority, WorkStatus, WorkSummary, WorkspaceRole } from "@/lib/types";
 import { SHOW_ADVANCED_WORKBOARD, normalizeDepartment } from "@/lib/types";
@@ -40,6 +40,27 @@ const STATUSES: WorkStatus[] = [
   "Approved",
   "Completed",
 ];
+
+const PRIORITY_COLORS: Record<string, { bg: string; text: string }> = {
+  Urgent: { bg: "#FEF2F2", text: "#DC2626" },
+  High: { bg: "#FFFBEB", text: "#D97706" },
+  Normal: { bg: "#EFF6FF", text: "#2563EB" },
+  Low: { bg: "#F8FAFC", text: "#64748B" },
+};
+
+const STATUS_COLORS: Record<string, { bg: string; text: string }> = {
+  Published: { bg: "#E7F5EE", text: "#16855B" },
+  Completed: { bg: "#E7F5EE", text: "#16855B" },
+  Approved: { bg: "#E7F5EE", text: "#16855B" },
+  "In Review": { bg: "#FEF3C7", text: "#D97706" },
+  "In Progress": { bg: "#EFF6FF", text: "#2563EB" },
+  Ongoing: { bg: "#EFF6FF", text: "#2563EB" },
+  "Changes Requested": { bg: "#FEE2E2", text: "#DC2626" },
+  Rejected: { bg: "#FEE2E2", text: "#DC2626" },
+  Blocked: { bg: "#FEE2E2", text: "#DC2626" },
+  Assigned: { bg: "#F1F5F9", text: "#475569" },
+  Backlog: { bg: "#F1F5F9", text: "#475569" },
+};
 const EMPTY_FILTERS: WorkFilters = { employee: "", client: "", status: "", priority: "", due_date: "", assigned_date: "", is_overdue: "", review_status: "", department: "", search: "" };
 
 function today() {
@@ -330,6 +351,256 @@ export function WorkManagementPage({ role, defaultTab }: { role?: WorkspaceRole;
   const [editing, setEditing] = useState<WorkAssignment | null>(null);
   const [form, setForm] = useState<WorkFormState>(defaultForm);
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
+
+  // Dedicated Task Report Modal State
+  const [reportModalOpen, setReportModalOpen] = useState(false);
+  const [reportStartDate, setReportStartDate] = useState<string>(() => {
+    const now = new Date();
+    const prevMonth = now.getDate() >= 26 ? now.getMonth() : now.getMonth() - 1;
+    const year = prevMonth < 0 ? now.getFullYear() - 1 : now.getFullYear();
+    const m = prevMonth < 0 ? 12 : prevMonth + 1;
+    return `${year}-${String(m).padStart(2, '0')}-26`;
+  });
+  const [reportEndDate, setReportEndDate] = useState<string>(() => {
+    const now = new Date();
+    const currMonth = now.getDate() >= 26 ? now.getMonth() + 1 : now.getMonth();
+    const year = currMonth > 11 ? now.getFullYear() + 1 : now.getFullYear();
+    const m = (currMonth % 12) + 1;
+    return `${year}-${String(m).padStart(2, '0')}-25`;
+  });
+  const [reportClient, setReportClient] = useState<string>("all");
+  const [reportDepartment, setReportDepartment] = useState<string>("all");
+  const [reportStatus, setReportStatus] = useState<string>("all");
+  const [reportPriority, setReportPriority] = useState<string>("all");
+  const [reportAssignee, setReportAssignee] = useState<string>("all");
+  const [reportDateMode, setReportDateMode] = useState<"dueDate" | "assignDate" | "completionDate" | "any">("any");
+  const [reportSearch, setReportSearch] = useState<string>("");
+
+  const [reportRows, setReportRows] = useState<any[]>([]);
+  const [reportSummary, setReportSummary] = useState<any>(null);
+  const [reportLoading, setReportLoading] = useState<boolean>(false);
+
+  const fetchReportData = useCallback(async () => {
+    try {
+      setReportLoading(true);
+      const params = new URLSearchParams();
+      params.set("type", "work");
+      if (reportStartDate) params.set("startDate", reportStartDate);
+      if (reportEndDate) params.set("endDate", reportEndDate);
+      if (reportClient && reportClient !== "all") params.set("clientId", reportClient);
+      if (reportDepartment && reportDepartment !== "all") params.set("department", reportDepartment);
+      if (reportAssignee && reportAssignee !== "all") params.set("employeeId", reportAssignee);
+      if (reportStatus && reportStatus !== "all") params.set("status", reportStatus);
+      if (reportPriority && reportPriority !== "all") params.set("priority", reportPriority);
+      if (reportDateMode) params.set("dateMode", reportDateMode);
+      if (reportSearch) params.set("search", reportSearch);
+
+      const res = await api<any>(`/reports/?${params.toString()}`);
+      if (res && res.rows) {
+        setReportRows(res.rows);
+        setReportSummary(res.summary);
+      }
+    } catch (err: any) {
+      console.error("Failed to load report data:", err);
+    } finally {
+      setReportLoading(false);
+    }
+  }, [reportStartDate, reportEndDate, reportClient, reportDepartment, reportAssignee, reportStatus, reportPriority, reportDateMode, reportSearch]);
+
+  useEffect(() => {
+    if (reportModalOpen) {
+      fetchReportData();
+    }
+  }, [reportModalOpen, fetchReportData]);
+
+  const applyDatePreset = (preset: "salaryCycle" | "today" | "week" | "month" | "all") => {
+    const now = new Date();
+    if (preset === "today") {
+      const todayStr = now.toISOString().slice(0, 10);
+      setReportStartDate(todayStr);
+      setReportEndDate(todayStr);
+    } else if (preset === "week") {
+      const d = new Date(now);
+      d.setDate(d.getDate() - 7);
+      setReportStartDate(d.toISOString().slice(0, 10));
+      setReportEndDate(now.toISOString().slice(0, 10));
+    } else if (preset === "month") {
+      const firstDay = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10);
+      const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString().slice(0, 10);
+      setReportStartDate(firstDay);
+      setReportEndDate(lastDay);
+    } else if (preset === "salaryCycle") {
+      const prevMonth = now.getDate() >= 26 ? now.getMonth() : now.getMonth() - 1;
+      const year = prevMonth < 0 ? now.getFullYear() - 1 : now.getFullYear();
+      const m = prevMonth < 0 ? 12 : prevMonth + 1;
+      const currMonth = now.getDate() >= 26 ? now.getMonth() + 1 : now.getMonth();
+      const endYear = currMonth > 11 ? now.getFullYear() + 1 : now.getFullYear();
+      const endM = (currMonth % 12) + 1;
+      setReportStartDate(`${year}-${String(m).padStart(2, '0')}-26`);
+      setReportEndDate(`${endYear}-${String(endM).padStart(2, '0')}-25`);
+    } else if (preset === "all") {
+      setReportStartDate("");
+      setReportEndDate("");
+    }
+  };
+
+  const reportStats = useMemo(() => {
+    if (reportSummary) {
+      return {
+        total: reportSummary.totalTasks ?? reportRows.length,
+        completed: reportSummary.completedTasks ?? 0,
+        pending: reportSummary.pendingTasks ?? 0,
+        totalDeliveredUnits: reportSummary.totalDeliveredUnits ?? 0,
+        totalTargetUnits: reportSummary.totalTargetUnits ?? 0,
+        totalEstHours: reportSummary.totalEstHours ?? 0,
+        totalActualHours: reportSummary.totalActualHours ?? 0,
+        completionPct: reportSummary.completionRate ?? 0,
+      };
+    }
+    const total = reportRows.length;
+    const completed = reportRows.filter((r) => ["COMPLETED", "PUBLISHED", "APPROVED"].includes((r.status || "").toUpperCase())).length;
+    const pending = total - completed;
+    const totalActualHours = reportRows.reduce((s, r) => s + (Number(r.actual_hours) || 0), 0);
+    const completionPct = total > 0 ? Math.round((completed / total) * 100) : 0;
+    return {
+      total,
+      completed,
+      pending,
+      totalDeliveredUnits: 0,
+      totalTargetUnits: 0,
+      totalEstHours: 0,
+      totalActualHours: Math.round(totalActualHours * 10) / 10,
+      completionPct,
+    };
+  }, [reportSummary, reportRows]);
+
+  const handleDownloadReportCSV = () => {
+    if (reportRows.length === 0) {
+      toast.error("No tasks match the selected report criteria.");
+      return;
+    }
+
+    const periodStr = reportStartDate && reportEndDate ? `${reportStartDate} to ${reportEndDate}` : "All Time";
+    const headers = [
+      "Client Name",
+      "Task Code",
+      "Task Title",
+      "Department",
+      "Assigned Person",
+      "Task Assign Date",
+      "To Be Done By Date (Due Date)",
+      "Task Done By",
+      "Completion Date",
+      "Status",
+      "Priority",
+      "Progress Units",
+      "Est Hours",
+      "Actual Hours Spent",
+      "Time Logged",
+      "Overrun",
+    ];
+
+    const rows = reportRows.map((r) => [
+      `"${String(r.client || "General").replace(/"/g, '""')}"`,
+      r.task_code || "N/A",
+      `"${String(r.task_title || "").replace(/"/g, '""')}"`,
+      r.department || "General",
+      `"${String(r.assigned_person || "Unassigned").replace(/"/g, '""')}"`,
+      r.assign_date || "N/A",
+      r.due_date || "N/A",
+      `"${String(r.task_done_by || "Pending").replace(/"/g, '""')}"`,
+      r.completion_date || "In Progress",
+      r.status || "ASSIGNED",
+      r.priority || "NORMAL",
+      `"${String(r.progress_units || "").replace(/"/g, '""')}"`,
+      r.estimated_hours || 0,
+      r.actual_hours || 0,
+      r.time_logged || "0h 0m",
+      r.is_overrun || "NO",
+    ]);
+
+    const meta = [
+      `# FLUMENX TASK BOARD & DELIVERABLES REPORT`,
+      `# Time Period: ${periodStr}`,
+      `# Generated On: ${new Date().toLocaleString()}`,
+      `# Total Tasks: ${reportStats.total} | Completed: ${reportStats.completed} (${reportStats.completionPct}%) | Total Hours: ${reportStats.totalActualHours}h`,
+      "",
+    ];
+
+    const csv = meta.join("\n") + headers.join(",") + "\n" + rows.map((r) => r.join(",")).join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `FLUMENX_TASK_REPORT_${reportStartDate || "START"}_TO_${reportEndDate || "END"}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    toast.success(`Exported ${reportRows.length} tasks for period ${periodStr}`);
+  };
+
+  const exportClientSummaryCSV = () => {
+    if (reportRows.length === 0) {
+      toast.error("No task data available for selected period.");
+      return;
+    }
+    const headers = [
+      "Client Name",
+      "Total Tasks",
+      "Completed Tasks",
+      "Pending Tasks",
+      "Total Est Hours",
+      "Total Actual Hours",
+      "Overrun Tasks",
+    ];
+
+    const summaryMap = new Map<string, { total: number; completed: number; pending: number; estHours: number; actHours: number; overrun: number }>();
+
+    reportRows.forEach((r) => {
+      const cName = r.client || "General";
+      const existing = summaryMap.get(cName) || { total: 0, completed: 0, pending: 0, estHours: 0, actHours: 0, overrun: 0 };
+      existing.total += 1;
+      const isDone = ["COMPLETED", "PUBLISHED", "APPROVED"].includes((r.status || "").toUpperCase());
+      if (isDone) existing.completed += 1;
+      else existing.pending += 1;
+      existing.estHours += Number(r.estimated_hours || 0);
+      existing.actHours += Number(r.actual_hours || 0);
+      if (r.is_overrun === "YES") existing.overrun += 1;
+      summaryMap.set(cName, existing);
+    });
+
+    const rows: string[][] = [];
+    summaryMap.forEach((data, clientName) => {
+      rows.push([
+        `"${clientName.replace(/"/g, '""')}"`,
+        String(data.total),
+        String(data.completed),
+        String(data.pending),
+        String(data.estHours),
+        String(Math.round(data.actHours * 10) / 10),
+        String(data.overrun),
+      ]);
+    });
+
+    const periodStr = reportStartDate && reportEndDate ? `${reportStartDate} to ${reportEndDate}` : "All Time";
+    const meta = [
+      `# FLUMENX CLIENT UTILIZATION & TASKS SUMMARY REPORT`,
+      `# Time Period: ${periodStr}`,
+      `# Generated On: ${new Date().toLocaleString()}`,
+      "",
+    ];
+
+    const csv = meta.join("\n") + headers.join(",") + "\n" + rows.map((r) => r.join(",")).join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `FLUMENX_CLIENT_SUMMARY_${reportStartDate || "START"}_TO_${reportEndDate || "END"}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    toast.success(`Exported summary for ${rows.length} clients.`);
+  };
 
   const availableMasterTasks = useMemo(() => {
     const allMastersMap = new Map<string, WorkAssignment>();
@@ -1086,6 +1357,39 @@ export function WorkManagementPage({ role, defaultTab }: { role?: WorkspaceRole;
       subtitle={SHOW_ADVANCED_WORKBOARD ? "Assign client work, track taskboards, timeline phases, and KPI targets in real time." : "Assign client work, track taskboards, and update deliverable progress in real time."}
       action={
         <div className="work-header-actions" style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap", maxWidth: "100%" }}>
+          <button
+            type="button"
+            onClick={() => {
+              if (filters.employee && filters.employee !== "all") {
+                setReportAssignee(filters.employee);
+              }
+              if (filters.client && filters.client !== "all") {
+                setReportClient(filters.client);
+              }
+              if (filters.department && filters.department !== "all") {
+                setReportDepartment(filters.department);
+              }
+              setReportModalOpen(true);
+            }}
+            title="Generate date-based employee daily tasks & deliverables report"
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "8px",
+              padding: "8px 16px",
+              borderRadius: "8px",
+              background: "linear-gradient(135deg, #087A5B, #065F46)",
+              color: "#FFFFFF",
+              textDecoration: "none",
+              fontWeight: 800,
+              fontSize: "13px",
+              border: "1px solid #065F46",
+              cursor: "pointer",
+              boxShadow: "0 2px 6px rgba(8, 122, 91, 0.25)",
+            }}
+          >
+            <FileSpreadsheet size={16} /> 📊 Date-Based Task Reports
+          </button>
           {canManageAll && (
             <button
               type="button"
@@ -2005,7 +2309,7 @@ export function WorkManagementPage({ role, defaultTab }: { role?: WorkspaceRole;
                         </select>
 
                         <div style={{ display: "flex", gap: "4px" }}>
-                          {canManageAll && (
+                                          {canManageAll && (
                             <button
                               type="button"
                               onClick={() => openEdit(t)}
@@ -2828,5 +3132,444 @@ export function WorkManagementPage({ role, defaultTab }: { role?: WorkspaceRole;
     />
   )
 }
+
+        {/* DATE-BASED TASK & DELIVERABLES REPORT MODAL */}
+        {reportModalOpen && (
+          <Modal
+            title="Date-Based Task & Deliverables Audit Report"
+            size="xl"
+            onClose={() => setReportModalOpen(false)}
+          >
+            <div style={{ display: "flex", flexDirection: "column", gap: "16px", padding: "4px 0" }}>
+              {/* Quick Period Presets */}
+              <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", padding: "10px 14px", background: "var(--panel2, #F8FAF9)", borderRadius: "8px", border: "1px solid var(--border, #DCE3E0)" }}>
+                <span style={{ fontSize: "12px", fontWeight: 700, color: "var(--color-text-secondary, #4A5568)", display: "inline-flex", alignItems: "center", gap: "5px" }}>
+                  <CalendarDays size={14} /> Quick Periods:
+                </span>
+                <button
+                  type="button"
+                  onClick={() => applyDatePreset("salaryCycle")}
+                  style={{
+                    padding: "4px 10px",
+                    borderRadius: "6px",
+                    border: "1px solid var(--color-primary, #087A5B)",
+                    background: "#E7F5EE",
+                    color: "#087A5B",
+                    fontSize: "12px",
+                    fontWeight: 700,
+                    cursor: "pointer",
+                  }}
+                >
+                  Salary Cycle (26th-25th)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyDatePreset("today")}
+                  style={{
+                    padding: "4px 10px",
+                    borderRadius: "6px",
+                    border: "1px solid var(--border, #DCE3E0)",
+                    background: "var(--panel, #ffffff)",
+                    fontSize: "12px",
+                    fontWeight: 600,
+                    cursor: "pointer",
+                  }}
+                >
+                  Today
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyDatePreset("week")}
+                  style={{
+                    padding: "4px 10px",
+                    borderRadius: "6px",
+                    border: "1px solid var(--border, #DCE3E0)",
+                    background: "var(--panel, #ffffff)",
+                    fontSize: "12px",
+                    fontWeight: 600,
+                    cursor: "pointer",
+                  }}
+                >
+                  Last 7 Days
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyDatePreset("month")}
+                  style={{
+                    padding: "4px 10px",
+                    borderRadius: "6px",
+                    border: "1px solid var(--border, #DCE3E0)",
+                    background: "var(--panel, #ffffff)",
+                    fontSize: "12px",
+                    fontWeight: 600,
+                    cursor: "pointer",
+                  }}
+                >
+                  Calendar Month
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyDatePreset("all")}
+                  style={{
+                    padding: "4px 10px",
+                    borderRadius: "6px",
+                    border: "1px solid var(--border, #DCE3E0)",
+                    background: "var(--panel, #ffffff)",
+                    fontSize: "12px",
+                    fontWeight: 600,
+                    cursor: "pointer",
+                  }}
+                >
+                  All Time
+                </button>
+              </div>
+
+              {/* Filters Toolbar */}
+              <div
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "10px",
+                  padding: "12px",
+                  background: "var(--panel2, #F8FAF9)",
+                  borderRadius: "10px",
+                  border: "1px solid var(--border, #DCE3E0)",
+                }}
+              >
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "10px" }}>
+                  <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "11px", fontWeight: 700, color: "var(--color-text-muted, #718096)" }}>
+                    From Date
+                    <input
+                      type="date"
+                      value={reportStartDate}
+                      onChange={(e) => setReportStartDate(e.target.value)}
+                      style={{ padding: "7px 10px", borderRadius: "6px", border: "1px solid var(--border, #DCE3E0)", fontSize: "12.5px" }}
+                    />
+                  </label>
+
+                  <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "11px", fontWeight: 700, color: "var(--color-text-muted, #718096)" }}>
+                    To Date
+                    <input
+                      type="date"
+                      value={reportEndDate}
+                      onChange={(e) => setReportEndDate(e.target.value)}
+                      style={{ padding: "7px 10px", borderRadius: "6px", border: "1px solid var(--border, #DCE3E0)", fontSize: "12.5px" }}
+                    />
+                  </label>
+
+                  <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "11px", fontWeight: 700, color: "var(--color-text-muted, #718096)" }}>
+                    Date Field to Filter
+                    <select
+                      value={reportDateMode}
+                      onChange={(e) => setReportDateMode(e.target.value as any)}
+                      style={{ padding: "7px 10px", borderRadius: "6px", border: "1px solid var(--border, #DCE3E0)", fontSize: "12.5px" }}
+                    >
+                      <option value="any">Any Date in Range</option>
+                      <option value="dueDate">To Be Done By (Due Date)</option>
+                      <option value="assignDate">Task Assign Date</option>
+                      <option value="completionDate">Completion Date</option>
+                    </select>
+                  </label>
+
+                  <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "11px", fontWeight: 700, color: "var(--color-text-muted, #718096)" }}>
+                    Client
+                    <select
+                      value={reportClient}
+                      onChange={(e) => setReportClient(e.target.value)}
+                      style={{ padding: "7px 10px", borderRadius: "6px", border: "1px solid var(--border, #DCE3E0)", fontSize: "12.5px" }}
+                    >
+                      <option value="all">All Clients ({clients.length})</option>
+                      {clients.map((c) => (
+                        <option key={c.id} value={String(c.id)}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "11px", fontWeight: 700, color: "var(--color-text-muted, #718096)" }}>
+                    Department
+                    <select
+                      value={reportDepartment}
+                      onChange={(e) => setReportDepartment(e.target.value)}
+                      style={{ padding: "7px 10px", borderRadius: "6px", border: "1px solid var(--border, #DCE3E0)", fontSize: "12.5px" }}
+                    >
+                      <option value="all">All Departments</option>
+                      <option value="Video Editing">Video Editing</option>
+                      <option value="Development">Development</option>
+                      <option value="Digital Marketing">Digital Marketing</option>
+                      <option value="Design">Design</option>
+                      <option value="HR">HR</option>
+                      <option value="General">General</option>
+                    </select>
+                  </label>
+
+                  <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "11px", fontWeight: 700, color: "var(--color-text-muted, #718096)" }}>
+                    Assigned Person
+                    <select
+                      value={reportAssignee}
+                      onChange={(e) => setReportAssignee(e.target.value)}
+                      style={{ padding: "7px 10px", borderRadius: "6px", border: "1px solid var(--border, #DCE3E0)", fontSize: "12.5px" }}
+                    >
+                      <option value="all">All Staff ({employees.length})</option>
+                      {employees.map((emp) => (
+                        <option key={emp.id} value={emp.id}>
+                          {(emp as any).name || emp.display_name} {emp.department ? `(${emp.department})` : ""}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "11px", fontWeight: 700, color: "var(--color-text-muted, #718096)" }}>
+                    Status
+                    <select
+                      value={reportStatus}
+                      onChange={(e) => setReportStatus(e.target.value)}
+                      style={{ padding: "7px 10px", borderRadius: "6px", border: "1px solid var(--border, #DCE3E0)", fontSize: "12.5px" }}
+                    >
+                      <option value="all">All Statuses</option>
+                      <option value="Completed">Completed / Published</option>
+                      <option value="In Progress">In Progress</option>
+                      <option value="In Review">In Review</option>
+                      <option value="Assigned">Assigned / Backlog</option>
+                    </select>
+                  </label>
+
+                  <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "11px", fontWeight: 700, color: "var(--color-text-muted, #718096)" }}>
+                    Search Text
+                    <input
+                      type="text"
+                      placeholder="Filter title or code..."
+                      value={reportSearch}
+                      onChange={(e) => setReportSearch(e.target.value)}
+                      style={{ padding: "7px 10px", borderRadius: "6px", border: "1px solid var(--border, #DCE3E0)", fontSize: "12.5px" }}
+                    />
+                  </label>
+                </div>
+              </div>
+
+              {/* Summary Stats Cards */}
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))",
+                  gap: "10px",
+                }}
+              >
+                <div style={{ background: "var(--panel, #ffffff)", border: "1px solid var(--border, #DCE3E0)", borderRadius: "10px", padding: "12px 14px" }}>
+                  <div style={{ fontSize: "11px", fontWeight: 700, color: "var(--color-text-muted, #718096)", textTransform: "uppercase" }}>Time Period</div>
+                  <div style={{ fontSize: "13px", fontWeight: 800, color: "var(--color-primary, #087A5B)", marginTop: "3px" }}>
+                    {reportStartDate && reportEndDate ? `${reportStartDate} → ${reportEndDate}` : "All Time"}
+                  </div>
+                </div>
+
+                <div style={{ background: "var(--panel, #ffffff)", border: "1px solid var(--border, #DCE3E0)", borderRadius: "10px", padding: "12px 14px" }}>
+                  <div style={{ fontSize: "11px", fontWeight: 700, color: "var(--color-text-muted, #718096)", textTransform: "uppercase" }}>Tasks In Period</div>
+                  <div style={{ fontSize: "20px", fontWeight: 800, color: "var(--color-text, #18231F)", marginTop: "2px" }}>
+                    {reportStats.total}
+                  </div>
+                </div>
+
+                <div style={{ background: "var(--panel, #ffffff)", border: "1px solid var(--border, #DCE3E0)", borderRadius: "10px", padding: "12px 14px" }}>
+                  <div style={{ fontSize: "11px", fontWeight: 700, color: "#16855B", textTransform: "uppercase" }}>Completed / Done</div>
+                  <div style={{ fontSize: "20px", fontWeight: 800, color: "#16855B", marginTop: "2px" }}>
+                    {reportStats.completed} <span style={{ fontSize: "12px", fontWeight: 600 }}>({reportStats.completionPct}%)</span>
+                  </div>
+                </div>
+
+                <div style={{ background: "var(--panel, #ffffff)", border: "1px solid var(--border, #DCE3E0)", borderRadius: "10px", padding: "12px 14px" }}>
+                  <div style={{ fontSize: "11px", fontWeight: 700, color: "#D97706", textTransform: "uppercase" }}>Pending / In Progress</div>
+                  <div style={{ fontSize: "20px", fontWeight: 800, color: "#D97706", marginTop: "2px" }}>
+                    {reportStats.pending}
+                  </div>
+                </div>
+
+                <div style={{ background: "var(--panel, #ffffff)", border: "1px solid var(--border, #DCE3E0)", borderRadius: "10px", padding: "12px 14px" }}>
+                  <div style={{ fontSize: "11px", fontWeight: 700, color: "#2563EB", textTransform: "uppercase" }}>Total Time Logged</div>
+                  <div style={{ fontSize: "20px", fontWeight: 800, color: "#2563EB", marginTop: "2px" }}>
+                    {reportStats.totalActualHours} hrs
+                  </div>
+                </div>
+
+                <div style={{ background: "var(--panel, #ffffff)", border: "1px solid var(--border, #DCE3E0)", borderRadius: "10px", padding: "12px 14px" }}>
+                  <div style={{ fontSize: "11px", fontWeight: 700, color: "var(--color-primary, #087A5B)", textTransform: "uppercase" }}>Deliverables Delivered</div>
+                  <div style={{ fontSize: "20px", fontWeight: 800, color: "var(--color-primary, #087A5B)", marginTop: "2px" }}>
+                    {reportStats.totalDeliveredUnits} <span style={{ fontSize: "12px", color: "var(--color-text-muted)" }}>/ {reportStats.totalTargetUnits} Units</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Action Buttons Row */}
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px" }}>
+                <span style={{ fontSize: "12px", fontWeight: 700, color: "var(--color-text-secondary, #4A5568)" }}>
+                  Showing {reportRows.length} task records {reportLoading && "(Refreshing...)"}
+                </span>
+
+                <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    onClick={handleDownloadReportCSV}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "6px",
+                      padding: "8px 14px",
+                      borderRadius: "8px",
+                      border: "none",
+                      background: "var(--color-primary, #087A5B)",
+                      color: "#ffffff",
+                      fontSize: "12.5px",
+                      fontWeight: 700,
+                      cursor: "pointer",
+                      boxShadow: "0 2px 6px rgba(8,122,91,0.25)",
+                    }}
+                  >
+                    <Download size={14} /> Download Tasks CSV / Excel
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={exportClientSummaryCSV}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "6px",
+                      padding: "8px 14px",
+                      borderRadius: "8px",
+                      border: "1px solid #3B82F6",
+                      background: "#EFF6FF",
+                      color: "#1E40AF",
+                      fontSize: "12.5px",
+                      fontWeight: 700,
+                      cursor: "pointer",
+                    }}
+                  >
+                    <FileSpreadsheet size={14} /> Client Summary CSV
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "6px",
+                      padding: "8px 14px",
+                      borderRadius: "8px",
+                      border: "1px solid var(--border, #DCE3E0)",
+                      background: "var(--panel, #ffffff)",
+                      color: "var(--color-text, #18231F)",
+                      fontSize: "12.5px",
+                      fontWeight: 600,
+                      cursor: "pointer",
+                    }}
+                  >
+                    <Printer size={14} /> Print / PDF
+                  </button>
+                </div>
+              </div>
+
+              {/* Table Preview Container */}
+              <div
+                style={{
+                  maxHeight: "50vh",
+                  overflowY: "auto",
+                  border: "1px solid var(--border, #DCE3E0)",
+                  borderRadius: "10px",
+                  background: "var(--panel, #ffffff)",
+                }}
+              >
+                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "12px", textAlign: "left" }}>
+                  <thead style={{ position: "sticky", top: 0, background: "var(--panel2, #F8FAF9)", zIndex: 1, borderBottom: "1px solid var(--border, #DCE3E0)" }}>
+                    <tr>
+                      <th style={{ padding: "10px 12px", fontWeight: 700, color: "var(--color-text-muted)" }}>Client</th>
+                      <th style={{ padding: "10px 12px", fontWeight: 700, color: "var(--color-text-muted)" }}>Code</th>
+                      <th style={{ padding: "10px 12px", fontWeight: 700, color: "var(--color-text-muted)" }}>Task / Deliverable</th>
+                      <th style={{ padding: "10px 12px", fontWeight: 700, color: "var(--color-text-muted)" }}>Dept</th>
+                      <th style={{ padding: "10px 12px", fontWeight: 700, color: "var(--color-text-muted)" }}>Assigned Person</th>
+                      <th style={{ padding: "10px 12px", fontWeight: 700, color: "var(--color-text-muted)" }}>Assign Date</th>
+                      <th style={{ padding: "10px 12px", fontWeight: 700, color: "var(--color-text-muted)" }}>To Be Done By</th>
+                      <th style={{ padding: "10px 12px", fontWeight: 700, color: "var(--color-text-muted)" }}>Task Done By</th>
+                      <th style={{ padding: "10px 12px", fontWeight: 700, color: "var(--color-text-muted)" }}>Done Date</th>
+                      <th style={{ padding: "10px 12px", fontWeight: 700, color: "var(--color-text-muted)" }}>Status</th>
+                      <th style={{ padding: "10px 12px", fontWeight: 700, color: "var(--color-text-muted)" }}>Priority</th>
+                      <th style={{ padding: "10px 12px", fontWeight: 700, color: "var(--color-text-muted)" }}>Progress Units</th>
+                      <th style={{ padding: "10px 12px", fontWeight: 700, color: "var(--color-text-muted)" }}>Actual Time Logged</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {reportLoading ? (
+                      <tr>
+                        <td colSpan={13} style={{ padding: "30px", textAlign: "center", color: "var(--color-primary, #087A5B)", fontWeight: 600 }}>
+                          Loading task records from server...
+                        </td>
+                      </tr>
+                    ) : reportRows.length === 0 ? (
+                      <tr>
+                        <td colSpan={13} style={{ padding: "30px", textAlign: "center", color: "var(--color-text-muted)" }}>
+                          No tasks found for the selected time period and filter criteria.
+                        </td>
+                      </tr>
+                    ) : (
+                      reportRows.map((t, idx) => {
+                        const isDone = ["COMPLETED", "PUBLISHED", "APPROVED"].includes((t.status || "").toUpperCase());
+                        const statusKey = t.status ? t.status.charAt(0).toUpperCase() + t.status.slice(1).toLowerCase() : "Assigned";
+                        const priorityKey = (t.priority ? t.priority.charAt(0).toUpperCase() + t.priority.slice(1).toLowerCase() : "Normal");
+
+                        return (
+                          <tr key={t.id || idx} style={{ borderBottom: "1px solid var(--border, #DCE3E0)" }}>
+                            <td style={{ padding: "8px 12px", fontWeight: 700, color: "var(--color-primary, #087A5B)" }}>
+                              {t.client || "General"}
+                            </td>
+                            <td style={{ padding: "8px 12px", fontFamily: "monospace", fontSize: "11px" }}>
+                              {t.task_code || "—"}
+                            </td>
+                            <td style={{ padding: "8px 12px", fontWeight: 600, maxWidth: "240px" }}>
+                              {t.task_title || "Untitled"}
+                            </td>
+                            <td style={{ padding: "8px 12px", color: "var(--color-text-secondary)" }}>
+                              {t.department || "General"}
+                            </td>
+                            <td style={{ padding: "8px 12px", fontWeight: 600 }}>
+                              {t.assigned_person || "Unassigned"}
+                            </td>
+                            <td style={{ padding: "8px 12px", color: "var(--color-text-muted)" }}>
+                              {t.assign_date || "—"}
+                            </td>
+                            <td style={{ padding: "8px 12px", color: "var(--color-text-muted)" }}>
+                              {t.due_date || "—"}
+                            </td>
+                            <td style={{ padding: "8px 12px", color: isDone ? "#16855B" : "var(--color-text-muted)", fontWeight: isDone ? 700 : 400 }}>
+                              {t.task_done_by || "—"}
+                            </td>
+                            <td style={{ padding: "8px 12px", color: "var(--color-text-muted)" }}>
+                              {t.completion_date || "—"}
+                            </td>
+                            <td style={{ padding: "8px 12px" }}>
+                              <span style={{ fontSize: "11px", fontWeight: 700, color: STATUS_COLORS[statusKey]?.text || "#475569", background: STATUS_COLORS[statusKey]?.bg || "#F1F5F9", padding: "2px 6px", borderRadius: "4px" }}>
+                                {t.status}
+                              </span>
+                            </td>
+                            <td style={{ padding: "8px 12px" }}>
+                              <span style={{ fontSize: "11px", fontWeight: 700, color: PRIORITY_COLORS[priorityKey]?.text || "#2563EB", background: PRIORITY_COLORS[priorityKey]?.bg || "#EFF6FF", padding: "2px 6px", borderRadius: "4px" }}>
+                                {t.priority}
+                              </span>
+                            </td>
+                            <td style={{ padding: "8px 12px", fontWeight: 700, color: "var(--color-primary, #087A5B)" }}>
+                              {t.progress_units || "1 / 1 Units"}
+                            </td>
+                            <td style={{ padding: "8px 12px", fontWeight: 700, color: "#2563EB" }}>
+                              {t.time_logged || "0h 0m"}
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </Modal>
+        )}
   </>;
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState, useMemo, useCallback } from "react";
 import {
   Briefcase,
   Calendar,
@@ -72,6 +72,7 @@ const STATUS_COLORS: Record<string, { bg: string; text: string; border: string }
 export function ClientTasksPage({ role }: Props) {
   const [clients, setClients] = useState<Client[]>([]);
   const [tasks, setTasks] = useState<WorkAssignment[]>([]);
+  const [employeesList, setEmployeesList] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [viewMode, setViewMode] = useState<ViewMode>("matrix");
 
@@ -133,19 +134,26 @@ export function ClientTasksPage({ role }: Props) {
   const [reportDateMode, setReportDateMode] = useState<"dueDate" | "assignDate" | "completionDate" | "any">("any");
   const [reportSearch, setReportSearch] = useState<string>("");
 
+  const [reportRows, setReportRows] = useState<any[]>([]);
+  const [reportSummary, setReportSummary] = useState<any>(null);
+  const [reportLoading, setReportLoading] = useState<boolean>(false);
+
   const loadData = async () => {
     setLoading(true);
     try {
-      const [clientsData, tasksData] = await Promise.all([
+      const [clientsData, tasksData, empsData] = await Promise.all([
         api<any>("/clients/").catch(() => []),
         api<any>("/work-assignments/?is_master_client_task=true").catch(() => []),
+        api<any>("/employees/").catch(() => []),
       ]);
 
       const clientList = Array.isArray(clientsData) ? clientsData : clientsData?.results || [];
       const taskList = Array.isArray(tasksData) ? tasksData : tasksData?.results || [];
+      const employeeList = Array.isArray(empsData) ? empsData : empsData?.results || empsData?.data || [];
 
       setClients(clientList);
       setTasks(taskList);
+      setEmployeesList(employeeList);
     } catch (err: any) {
       toast.error(err?.message || "Failed to load client tasks");
     } finally {
@@ -156,6 +164,39 @@ export function ClientTasksPage({ role }: Props) {
   useEffect(() => {
     loadData();
   }, []);
+
+  const fetchReportData = useCallback(async () => {
+    try {
+      setReportLoading(true);
+      const params = new URLSearchParams();
+      params.set("type", "work");
+      if (reportStartDate) params.set("startDate", reportStartDate);
+      if (reportEndDate) params.set("endDate", reportEndDate);
+      if (reportClient && reportClient !== "all") params.set("clientId", reportClient);
+      if (reportDepartment && reportDepartment !== "all") params.set("department", reportDepartment);
+      if (reportAssignee && reportAssignee !== "all") params.set("employeeId", reportAssignee);
+      if (reportStatus && reportStatus !== "all") params.set("status", reportStatus);
+      if (reportPriority && reportPriority !== "all") params.set("priority", reportPriority);
+      if (reportDateMode) params.set("dateMode", reportDateMode);
+      if (reportSearch) params.set("search", reportSearch);
+
+      const res = await api<any>(`/reports/?${params.toString()}`);
+      if (res && res.rows) {
+        setReportRows(res.rows);
+        setReportSummary(res.summary);
+      }
+    } catch (err: any) {
+      console.error("Failed to load report data:", err);
+    } finally {
+      setReportLoading(false);
+    }
+  }, [reportStartDate, reportEndDate, reportClient, reportDepartment, reportAssignee, reportStatus, reportPriority, reportDateMode, reportSearch]);
+
+  useEffect(() => {
+    if (reportModalOpen) {
+      fetchReportData();
+    }
+  }, [reportModalOpen, fetchReportData]);
 
   const filteredTasks = useMemo(() => {
     return tasks.filter((t) => {
@@ -202,13 +243,8 @@ export function ClientTasksPage({ role }: Props) {
   }, [filteredTasks]);
 
   const allAssignees = useMemo(() => {
-    const set = new Set<string>();
-    tasks.forEach((t) => {
-      const name = (t as any).employee_name || (t as any).assigned_to_name;
-      if (name && name !== "Unassigned") set.add(name);
-    });
-    return Array.from(set).sort();
-  }, [tasks]);
+    return employeesList.map((e) => e.name).filter(Boolean).sort();
+  }, [employeesList]);
 
   const applyDatePreset = (preset: "salaryCycle" | "today" | "week" | "month" | "all") => {
     const now = new Date();
@@ -241,102 +277,38 @@ export function ClientTasksPage({ role }: Props) {
     }
   };
 
-  const reportFilteredTasks = useMemo(() => {
-    return tasks.filter((t) => {
-      if (t.is_master_client_task !== true && (t as any).isMasterClientTask !== true) return false;
-      const hasClient = Boolean(t.client || t.client_name || (t as any).client_id);
-      if (!hasClient) return false;
-
-      if (reportClient !== "all") {
-        const matchesClient = String(t.client) === reportClient || String((t as any).client_id) === reportClient || String(t.client_name).toLowerCase() === reportClient.toLowerCase();
-        if (!matchesClient) return false;
-      }
-
-      if (reportDepartment !== "all") {
-        const matchDept = t.department_category === reportDepartment || normalizeDepartment(t.department_category) === normalizeDepartment(reportDepartment);
-        if (!matchDept) return false;
-      }
-
-      if (reportStatus !== "all") {
-        if (reportStatus === "Completed" && !["Completed", "Published", "Approved"].includes(t.status)) return false;
-        else if (reportStatus !== "Completed" && t.status !== reportStatus) return false;
-      }
-
-      if (reportPriority !== "all" && t.priority !== reportPriority) return false;
-
-      if (reportAssignee !== "all") {
-        const assigneeName = (t as any).employee_name || (t as any).assigned_to_name || "Unassigned";
-        if (assigneeName.toLowerCase() !== reportAssignee.toLowerCase()) return false;
-      }
-
-      if (reportSearch) {
-        const query = reportSearch.toLowerCase();
-        const matches =
-          t.title.toLowerCase().includes(query) ||
-          (t.code && t.code.toLowerCase().includes(query)) ||
-          t.client_name?.toLowerCase().includes(query) ||
-          (t as any).employee_name?.toLowerCase().includes(query);
-        if (!matches) return false;
-      }
-
-      if (reportStartDate || reportEndDate) {
-        const dueStr = t.due_date ? t.due_date.slice(0, 10) : "";
-        const assignStr = (t as any).assigned_date ? String((t as any).assigned_date).slice(0, 10) : ((t as any).createdAt ? String((t as any).createdAt).slice(0, 10) : "");
-        const completedStr = (t as any).completed_at ? String((t as any).completed_at).slice(0, 10) : "";
-
-        const inRange = (dStr: string) => {
-          if (!dStr) return false;
-          if (reportStartDate && dStr < reportStartDate) return false;
-          if (reportEndDate && dStr > reportEndDate) return false;
-          return true;
-        };
-
-        if (reportDateMode === "dueDate") {
-          if (!inRange(dueStr)) return false;
-        } else if (reportDateMode === "assignDate") {
-          if (!inRange(assignStr)) return false;
-        } else if (reportDateMode === "completionDate") {
-          if (!inRange(completedStr)) return false;
-        } else {
-          const anyMatch = inRange(dueStr) || inRange(assignStr) || inRange(completedStr);
-          if (!anyMatch) return false;
-        }
-      }
-
-      return true;
-    });
-  }, [tasks, reportClient, reportDepartment, reportStatus, reportPriority, reportAssignee, reportSearch, reportStartDate, reportEndDate, reportDateMode]);
-
   const reportStats = useMemo(() => {
-    const total = reportFilteredTasks.length;
-    const completed = reportFilteredTasks.filter((t) => ["Completed", "Published", "Approved"].includes(t.status)).length;
-    const inReview = reportFilteredTasks.filter((t) => t.status === "In Review").length;
+    if (reportSummary) {
+      return {
+        total: reportSummary.totalTasks ?? reportRows.length,
+        completed: reportSummary.completedTasks ?? 0,
+        pending: reportSummary.pendingTasks ?? 0,
+        totalDeliveredUnits: reportSummary.totalDeliveredUnits ?? 0,
+        totalTargetUnits: reportSummary.totalTargetUnits ?? 0,
+        totalEstHours: reportSummary.totalEstHours ?? 0,
+        totalActualHours: reportSummary.totalActualHours ?? 0,
+        completionPct: reportSummary.completionRate ?? 0,
+      };
+    }
+    const total = reportRows.length;
+    const completed = reportRows.filter((r) => ["COMPLETED", "PUBLISHED", "APPROVED"].includes((r.status || "").toUpperCase())).length;
     const pending = total - completed;
-    const totalDeliveredUnits = reportFilteredTasks.reduce((s, t) => s + (t.completed_quantity || 0), 0);
-    const totalTargetUnits = reportFilteredTasks.reduce((s, t) => s + (t.assigned_quantity || 1), 0);
-    const totalEstHours = reportFilteredTasks.reduce((s, t) => s + (t.estimated_hours || 0), 0);
-    const totalActualHours = reportFilteredTasks.reduce((s, t) => {
-      const act = (t as any).actual_hours || 0;
-      const secs = (t as any).total_time_spent_seconds || (t as any).total_time_spent || 0;
-      return s + Math.max(act, Math.round((secs / 3600) * 10) / 10);
-    }, 0);
+    const totalActualHours = reportRows.reduce((s, r) => s + (Number(r.actual_hours) || 0), 0);
     const completionPct = total > 0 ? Math.round((completed / total) * 100) : 0;
-
     return {
       total,
       completed,
-      inReview,
       pending,
-      totalDeliveredUnits,
-      totalTargetUnits,
-      totalEstHours: Math.round(totalEstHours * 10) / 10,
+      totalDeliveredUnits: 0,
+      totalTargetUnits: 0,
+      totalEstHours: 0,
       totalActualHours: Math.round(totalActualHours * 10) / 10,
       completionPct,
     };
-  }, [reportFilteredTasks]);
+  }, [reportSummary, reportRows]);
 
   const handleDownloadReportCSV = () => {
-    if (reportFilteredTasks.length === 0) {
+    if (reportRows.length === 0) {
       toast.error("No tasks match the selected report criteria.");
       return;
     }
@@ -345,7 +317,7 @@ export function ClientTasksPage({ role }: Props) {
     const headers = [
       "Client Name",
       "Task Code",
-      "Master Deliverable Title",
+      "Task Title",
       "Department",
       "Assigned Person",
       "Task Assign Date",
@@ -354,45 +326,31 @@ export function ClientTasksPage({ role }: Props) {
       "Completion Date",
       "Status",
       "Priority",
-      "Delivered Units",
-      "Target Units",
-      "Unit Type",
+      "Progress Units",
       "Est Hours",
       "Actual Hours Spent",
-      "Time Spent Formatted",
+      "Time Logged",
+      "Overrun",
     ];
 
-    const rows = reportFilteredTasks.map((t) => {
-      const isDone = ["Completed", "Published", "Approved"].includes(t.status);
-      const assignDateStr = (t as any).assigned_date ? String((t as any).assigned_date).slice(0, 10) : ((t as any).createdAt ? String((t as any).createdAt).slice(0, 10) : "N/A");
-      const dueDateStr = t.due_date ? t.due_date.slice(0, 10) : "N/A";
-      const completedDateStr = (t as any).completed_at ? String((t as any).completed_at).slice(0, 10) : (isDone ? "Completed" : "In Progress");
-      const assignedPerson = (t as any).employee_name || (t as any).assigned_to_name || "Unassigned";
-      const doneByPerson = isDone ? assignedPerson : "Pending";
-      const totalSecs = (t as any).total_time_spent_seconds || (t as any).total_time_spent || 0;
-      const actHours = Math.max((t as any).actual_hours || 0, Math.round((totalSecs / 3600) * 10) / 10);
-      const timeFmt = `${Math.floor(totalSecs / 3600)}h ${Math.floor((totalSecs % 3600) / 60)}m`;
-
-      return [
-        `"${(t.client_name || "General").replace(/"/g, '""')}"`,
-        t.code || "N/A",
-        `"${(t.title || "").replace(/"/g, '""')}"`,
-        t.department_category || "General",
-        `"${assignedPerson.replace(/"/g, '""')}"`,
-        assignDateStr,
-        dueDateStr,
-        `"${doneByPerson.replace(/"/g, '""')}"`,
-        completedDateStr,
-        t.status || "Assigned",
-        t.priority || "Normal",
-        t.completed_quantity || 0,
-        t.assigned_quantity || 1,
-        t.unit || "Units",
-        t.estimated_hours || 0,
-        actHours,
-        timeFmt,
-      ];
-    });
+    const rows = reportRows.map((r) => [
+      `"${String(r.client || "General").replace(/"/g, '""')}"`,
+      r.task_code || "N/A",
+      `"${String(r.task_title || "").replace(/"/g, '""')}"`,
+      r.department || "General",
+      `"${String(r.assigned_person || "Unassigned").replace(/"/g, '""')}"`,
+      r.assign_date || "N/A",
+      r.due_date || "N/A",
+      `"${String(r.task_done_by || "Pending").replace(/"/g, '""')}"`,
+      r.completion_date || "In Progress",
+      r.status || "ASSIGNED",
+      r.priority || "NORMAL",
+      `"${String(r.progress_units || "").replace(/"/g, '""')}"`,
+      r.estimated_hours || 0,
+      r.actual_hours || 0,
+      r.time_logged || "0h 0m",
+      r.is_overrun || "NO",
+    ]);
 
     const meta = [
       `# FLUMENX CLIENT TASKS & DELIVERABLES REPORT`,
@@ -411,7 +369,7 @@ export function ClientTasksPage({ role }: Props) {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-    toast.success(`Exported ${reportFilteredTasks.length} tasks for period ${periodStr}`);
+    toast.success(`Exported ${reportRows.length} tasks for period ${periodStr}`);
   };
 
   const handleCreateMasterTask = async (e: React.FormEvent) => {
@@ -648,57 +606,62 @@ export function ClientTasksPage({ role }: Props) {
   };
 
   const exportClientSummaryCSV = () => {
-    if (clients.length === 0) {
-      toast.error("No client data available to export.");
+    if (reportRows.length === 0) {
+      toast.error("No task data available for selected period.");
       return;
     }
     const headers = [
       "Client Name",
-      "Client Code",
-      "Total Master Tasks",
+      "Total Tasks",
       "Completed Tasks",
-      "Pending / In Progress",
-      "Total Delivered Units",
-      "Total Target Units",
-      "Progress %",
+      "Pending Tasks",
+      "Total Est Hours",
+      "Total Actual Hours",
+      "Overrun Tasks",
     ];
 
-    const summaryMap = new Map<string, { total: number; completed: number; pending: number; unitsDelivered: number; unitsTarget: number }>();
+    const summaryMap = new Map<string, { total: number; completed: number; pending: number; estHours: number; actHours: number; overrun: number }>();
 
-    filteredTasks.forEach((t) => {
-      const cName = t.client_name || "General";
-      const existing = summaryMap.get(cName) || { total: 0, completed: 0, pending: 0, unitsDelivered: 0, unitsTarget: 0 };
+    reportRows.forEach((r) => {
+      const cName = r.client || "General";
+      const existing = summaryMap.get(cName) || { total: 0, completed: 0, pending: 0, estHours: 0, actHours: 0, overrun: 0 };
       existing.total += 1;
-      const isDone = t.status === "Completed" || t.status === "Published" || t.status === "Approved";
+      const isDone = ["COMPLETED", "PUBLISHED", "APPROVED"].includes((r.status || "").toUpperCase());
       if (isDone) existing.completed += 1;
       else existing.pending += 1;
-      existing.unitsDelivered += Number(t.completed_quantity || 0);
-      existing.unitsTarget += Number(t.assigned_quantity || 1);
+      existing.estHours += Number(r.estimated_hours || 0);
+      existing.actHours += Number(r.actual_hours || 0);
+      if (r.is_overrun === "YES") existing.overrun += 1;
       summaryMap.set(cName, existing);
     });
 
     const rows: string[][] = [];
     summaryMap.forEach((data, clientName) => {
-      const clientObj = clients.find((c) => c.name === clientName) as any;
-      const progress = data.unitsTarget > 0 ? Math.round((data.unitsDelivered / data.unitsTarget) * 100) : 0;
       rows.push([
         `"${clientName.replace(/"/g, '""')}"`,
-        clientObj?.client_code || clientObj?.code || "N/A",
         String(data.total),
         String(data.completed),
         String(data.pending),
-        String(data.unitsDelivered),
-        String(data.unitsTarget),
-        `${progress}%`,
+        String(data.estHours),
+        String(Math.round(data.actHours * 10) / 10),
+        String(data.overrun),
       ]);
     });
 
-    let csv = headers.join(",") + "\n" + rows.map((r) => r.join(",")).join("\n");
+    const periodStr = reportStartDate && reportEndDate ? `${reportStartDate} to ${reportEndDate}` : "All Time";
+    const meta = [
+      `# FLUMENX CLIENT UTILIZATION & TASKS SUMMARY REPORT`,
+      `# Time Period: ${periodStr}`,
+      `# Generated On: ${new Date().toLocaleString()}`,
+      "",
+    ];
+
+    const csv = meta.join("\n") + headers.join(",") + "\n" + rows.map((r) => r.join(",")).join("\n");
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `FLUMENX_CLIENT_SUMMARY_${new Date().toISOString().slice(0, 10)}.csv`;
+    link.download = `FLUMENX_CLIENT_SUMMARY_${reportStartDate || "START"}_TO_${reportEndDate || "END"}.csv`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -1709,10 +1672,10 @@ export function ClientTasksPage({ role }: Props) {
                       onChange={(e) => setReportAssignee(e.target.value)}
                       style={{ padding: "7px 10px", borderRadius: "6px", border: "1px solid var(--border, #DCE3E0)", fontSize: "12.5px" }}
                     >
-                      <option value="all">All Staff ({allAssignees.length})</option>
-                      {allAssignees.map((name) => (
-                        <option key={name} value={name}>
-                          {name}
+                      <option value="all">All Staff ({employeesList.length})</option>
+                      {employeesList.map((emp) => (
+                        <option key={emp.id || emp._id} value={emp.id || emp._id}>
+                          {emp.name} {emp.department ? `(${emp.department})` : ""}
                         </option>
                       ))}
                     </select>
@@ -1800,7 +1763,7 @@ export function ClientTasksPage({ role }: Props) {
               {/* Action Buttons Row */}
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px" }}>
                 <span style={{ fontSize: "12px", fontWeight: 700, color: "var(--color-text-secondary, #4A5568)" }}>
-                  Showing {reportFilteredTasks.length} task records
+                  Showing {reportRows.length} task records {reportLoading && "(Refreshing...)"}
                 </span>
 
                 <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
@@ -1882,7 +1845,7 @@ export function ClientTasksPage({ role }: Props) {
                     <tr>
                       <th style={{ padding: "10px 12px", fontWeight: 700, color: "var(--color-text-muted)" }}>Client</th>
                       <th style={{ padding: "10px 12px", fontWeight: 700, color: "var(--color-text-muted)" }}>Code</th>
-                      <th style={{ padding: "10px 12px", fontWeight: 700, color: "var(--color-text-muted)" }}>Deliverable Title</th>
+                      <th style={{ padding: "10px 12px", fontWeight: 700, color: "var(--color-text-muted)" }}>Task / Deliverable</th>
                       <th style={{ padding: "10px 12px", fontWeight: 700, color: "var(--color-text-muted)" }}>Dept</th>
                       <th style={{ padding: "10px 12px", fontWeight: 700, color: "var(--color-text-muted)" }}>Assigned Person</th>
                       <th style={{ padding: "10px 12px", fontWeight: 700, color: "var(--color-text-muted)" }}>Assign Date</th>
@@ -1896,68 +1859,68 @@ export function ClientTasksPage({ role }: Props) {
                     </tr>
                   </thead>
                   <tbody>
-                    {reportFilteredTasks.length === 0 ? (
+                    {reportLoading ? (
+                      <tr>
+                        <td colSpan={13} style={{ padding: "30px", textAlign: "center", color: "var(--color-primary, #087A5B)", fontWeight: 600 }}>
+                          Loading task records from server...
+                        </td>
+                      </tr>
+                    ) : reportRows.length === 0 ? (
                       <tr>
                         <td colSpan={13} style={{ padding: "30px", textAlign: "center", color: "var(--color-text-muted)" }}>
                           No tasks found for the selected time period and filter criteria.
                         </td>
                       </tr>
                     ) : (
-                      reportFilteredTasks.map((t) => {
-                        const isDone = ["Completed", "Published", "Approved"].includes(t.status);
-                        const assignDateStr = (t as any).assigned_date ? String((t as any).assigned_date).slice(0, 10) : ((t as any).createdAt ? String((t as any).createdAt).slice(0, 10) : "N/A");
-                        const dueDateStr = t.due_date ? t.due_date.slice(0, 10) : "N/A";
-                        const completedDateStr = (t as any).completed_at ? String((t as any).completed_at).slice(0, 10) : (isDone ? "Done" : "In Progress");
-                        const assignedPerson = (t as any).employee_name || (t as any).assigned_to_name || "Unassigned";
-                        const doneByPerson = isDone ? assignedPerson : "—";
-                        const totalSecs = (t as any).total_time_spent_seconds || (t as any).total_time_spent || 0;
-                        const actHours = Math.max((t as any).actual_hours || 0, Math.round((totalSecs / 3600) * 10) / 10);
-                        const timeFmt = `${Math.floor(totalSecs / 3600)}h ${Math.floor((totalSecs % 3600) / 60)}m`;
+                      reportRows.map((t, idx) => {
+                        const isDone = ["COMPLETED", "PUBLISHED", "APPROVED"].includes((t.status || "").toUpperCase());
+                        const statusKey = t.status ? t.status.charAt(0).toUpperCase() + t.status.slice(1).toLowerCase() : "Assigned";
+                        const priorityKey = (t.priority ? t.priority.charAt(0).toUpperCase() + t.priority.slice(1).toLowerCase() : "Normal") as WorkPriority;
 
                         return (
-                          <tr key={t.id} style={{ borderBottom: "1px solid var(--border, #DCE3E0)" }}>
+                          <tr key={t.id || idx} style={{ borderBottom: "1px solid var(--border, #DCE3E0)" }}>
                             <td style={{ padding: "8px 12px", fontWeight: 700, color: "var(--color-primary, #087A5B)" }}>
-                              {t.client_name || "General"}
+                              {t.client || "General"}
                             </td>
                             <td style={{ padding: "8px 12px", fontFamily: "monospace", fontSize: "11px" }}>
-                              {t.code || "—"}
+                              {t.task_code || "—"}
                             </td>
                             <td style={{ padding: "8px 12px", fontWeight: 600, maxWidth: "240px" }}>
-                              {t.title}
+                              {t.task_title || "Untitled"}
                             </td>
                             <td style={{ padding: "8px 12px", color: "var(--color-text-secondary)" }}>
-                              {t.department_category || "General"}
+                              {t.department || "General"}
                             </td>
                             <td style={{ padding: "8px 12px", fontWeight: 600 }}>
-                              {assignedPerson}
+                              {t.assigned_person || "Unassigned"}
                             </td>
                             <td style={{ padding: "8px 12px", color: "var(--color-text-muted)" }}>
-                              {assignDateStr}
+                              {t.assign_date || "—"}
                             </td>
                             <td style={{ padding: "8px 12px", color: "var(--color-text-muted)" }}>
-                              {dueDateStr}
+                              {t.due_date || "—"}
                             </td>
                             <td style={{ padding: "8px 12px", color: isDone ? "#16855B" : "var(--color-text-muted)", fontWeight: isDone ? 700 : 400 }}>
-                              {doneByPerson}
+                              {t.task_done_by || "—"}
                             </td>
                             <td style={{ padding: "8px 12px", color: "var(--color-text-muted)" }}>
-                              {completedDateStr}
+                              {t.completion_date || "—"}
                             </td>
                             <td style={{ padding: "8px 12px" }}>
-                              <span style={{ fontSize: "11px", fontWeight: 700, color: STATUS_COLORS[t.status]?.text || "#475569", background: STATUS_COLORS[t.status]?.bg || "#F1F5F9", padding: "2px 6px", borderRadius: "4px" }}>
+                              <span style={{ fontSize: "11px", fontWeight: 700, color: STATUS_COLORS[statusKey]?.text || "#475569", background: STATUS_COLORS[statusKey]?.bg || "#F1F5F9", padding: "2px 6px", borderRadius: "4px" }}>
                                 {t.status}
                               </span>
                             </td>
                             <td style={{ padding: "8px 12px" }}>
-                              <span style={{ fontSize: "11px", fontWeight: 700, color: PRIORITY_COLORS[t.priority || "Normal"].text, background: PRIORITY_COLORS[t.priority || "Normal"].bg, padding: "2px 6px", borderRadius: "4px" }}>
+                              <span style={{ fontSize: "11px", fontWeight: 700, color: PRIORITY_COLORS[priorityKey]?.text || "#2563EB", background: PRIORITY_COLORS[priorityKey]?.bg || "#EFF6FF", padding: "2px 6px", borderRadius: "4px" }}>
                                 {t.priority}
                               </span>
                             </td>
                             <td style={{ padding: "8px 12px", fontWeight: 700, color: "var(--color-primary, #087A5B)" }}>
-                              {t.completed_quantity || 0} / {t.assigned_quantity || 1} {t.unit}
+                              {t.progress_units || "1 / 1 Units"}
                             </td>
                             <td style={{ padding: "8px 12px", fontWeight: 700, color: "#2563EB" }}>
-                              {actHours > 0 ? `${actHours}h` : timeFmt !== "0h 0m" ? timeFmt : "0h"}
+                              {t.time_logged || "0h 0m"}
                             </td>
                           </tr>
                         );
