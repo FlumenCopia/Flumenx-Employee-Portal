@@ -32,6 +32,7 @@ export async function syncDefaultPortalPages(): Promise<void> {
       { moduleCode: 'ANNOUNCEMENTS', title: 'Announcements', routePath: '/announcements', icon: 'Megaphone', sidebarOrder: 23 },
       { moduleCode: 'AUDIT_LOGS', title: 'Audit Logs', routePath: '/audit-logs', icon: 'History', sidebarOrder: 24 },
       { moduleCode: 'SETTINGS_ACCESS', title: 'Settings & Access', routePath: '/settings', icon: 'Settings', sidebarOrder: 25 },
+      { moduleCode: 'HR_DOCS', title: 'HR Documentation', routePath: '/hr-docs', icon: 'BookOpen', sidebarOrder: 26 },
     ];
 
     for (const p of requiredPages) {

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { Bell, CalendarCheck, CalendarDays, CheckCheck, ChevronDown, FileCheck2, KeyRound, Landmark, Lock, LogOut, Megaphone, Menu, RotateCw, UserRound, X } from "lucide-react";
+import { Bell, BookOpen, CalendarCheck, CalendarDays, CheckCheck, ChevronDown, FileCheck2, KeyRound, Landmark, Lock, LogOut, Megaphone, Menu, RotateCw, UserRound, X } from "lucide-react";
 import { FlumenxMark, Avatar } from "./icons";
 import { api, logout } from "@/lib/api";
 import { clearCachedAuthUser, getCachedAuthUser, loadAuthUser } from "@/lib/auth-cache";
@@ -709,6 +709,9 @@ export function Shell({ children, role }: { children: ReactNode; role?: Workspac
     if ((href === "/settings" || href.startsWith("/admin/settings")) && !hasPermission(user, "SETTINGS_ACCESS", "can_view") && !(user as any)?.permissions?.SETTINGS_ACCESS?.canView) {
       return false;
     }
+    if ((href === "/hr-docs" || href.startsWith("/admin/hr-docs")) && !hasPermission(user, "HR_DOCS", "can_view") && !(user as any)?.permissions?.HR_DOCS?.canView && !(user as any)?.permissions?.["*"]?.canView) {
+      return false;
+    }
     return true;
   });
 
@@ -731,6 +734,17 @@ export function Shell({ children, role }: { children: ReactNode; role?: Workspac
     );
     if (!hasAccounting) {
       fixedItems.push(["Accounting & Finance", "/accounting", Landmark]);
+    }
+  }
+  const hasHrDocsPerm = Boolean(isSuperadmin || hasPermission(user, "HR_DOCS", "can_view") || (user as any)?.permissions?.HR_DOCS?.canView || (user as any)?.permissions?.["*"]?.canView);
+  if (hasHrDocsPerm) {
+    const hasHrDocs = filteredNav.some(
+      ([label, href]) =>
+        label.toLowerCase().includes("hr documentation") ||
+        (typeof href === "string" && href.startsWith("/hr-docs"))
+    );
+    if (!hasHrDocs) {
+      fixedItems.push(["HR Documentation", "/hr-docs", BookOpen]);
     }
   }
 

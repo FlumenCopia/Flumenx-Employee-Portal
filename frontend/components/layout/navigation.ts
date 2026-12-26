@@ -1,6 +1,7 @@
 import type { LucideIcon } from "lucide-react";
 import {
   BarChart3,
+  BookOpen,
   BriefcaseBusiness,
   Calendar,
   CalendarCheck,
@@ -38,6 +39,7 @@ export type NavigationItem = readonly [label: string, href: string, Icon: Lucide
 export const iconMap: Record<string, LucideIcon> = {
   LayoutDashboard,
   Sparkles,
+  BookOpen,
   Kanban,
   Layers,
   TrendingUp,
@@ -110,6 +112,7 @@ const adminNav = [
   ["Salary & Payroll", "/salary-slips", FileSpreadsheet],
   ["Reports Center", "/reports", FileSpreadsheet],
   ["Announcements", "/announcements", Megaphone],
+  ["HR Documentation", "/hr-docs", BookOpen],
 
   // Finance & Accounts
   ["Accounting & Finance", "/accounting", Landmark],
@@ -319,6 +322,7 @@ export const ITEM_ORDER_WEIGHTS: Record<string, number> = {
   "salary & payslips": 70,
   "reports center": 80,
   "announcements": 90,
+  "hr documentation": 95,
 
   // FINANCE & ACCOUNTS
   "financial overview": 5,
@@ -402,6 +406,7 @@ export function getNavCategory(item: readonly [string, string, any]): NavCategor
     path.includes("/salary") ||
     path.includes("/reports") ||
     path.includes("/announcements") ||
+    path.includes("/hr-docs") ||
     title.includes("employee") ||
     title.includes("attendance") ||
     title.includes("tracking") ||
@@ -413,7 +418,8 @@ export function getNavCategory(item: readonly [string, string, any]): NavCategor
     title.includes("payroll") ||
     title.includes("payslip") ||
     title.includes("report") ||
-    title.includes("announcement")
+    title.includes("announcement") ||
+    title.includes("hr documentation")
   ) {
     return "PEOPLE";
   }
@@ -567,6 +573,9 @@ export function normalizeWorkspaceRoute(routePath: string, workspaceRole: Worksp
   }
   if (pathname === "/employees" || pathname === "/admin/employees") {
     return `/employees${query}`;
+  }
+  if (pathname === "/hr-docs" || pathname === "/admin/hr-docs" || pathname.endsWith("/hr-docs")) {
+    return "/hr-docs";
   }
 
   // Fallback for custom dynamic roles or raw route paths

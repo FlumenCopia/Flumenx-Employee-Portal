@@ -1,11 +1,17 @@
 import { Request, Response } from 'express';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
 import mongoose from 'mongoose';
 import { Department } from '../models/Department.js';
 import { PortalPage } from '../models/PortalPage.js';
 import { DynamicRole } from '../models/DynamicRole.js';
 import { User } from '../models/User.js';
 import { Employee } from '../models/Employee.js';
-import { resolveUserPermissions } from '../services/permissionResolver.js';
+import { clearUserPermCache, resolveUserPermissions } from '../services/permissionResolver.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
 // --- Departments ---
 export async function getDepartments(req: Request, res: Response): Promise<void> {
@@ -208,6 +214,7 @@ const CANONICAL_PAGE_DEFS = [
   { moduleCode: 'ANNOUNCEMENTS', title: 'Announcements', routePath: '/admin/announcements', icon: 'Megaphone', sidebarOrder: 22 },
   { moduleCode: 'AUDIT_LOGS', title: 'Audit Logs', routePath: '/admin/audit-logs', icon: 'History', sidebarOrder: 23 },
   { moduleCode: 'SETTINGS_ACCESS', title: 'Settings & Access', routePath: '/settings', icon: 'Settings', sidebarOrder: 24 },
+  { moduleCode: 'HR_DOCS', title: 'HR Documentation', routePath: '/hr-docs', icon: 'BookOpen', sidebarOrder: 26 },
 ];
 
 export async function ensureCanonicalPagesExist(): Promise<void> {
@@ -424,6 +431,7 @@ export async function updateDynamicRole(req: Request, res: Response): Promise<vo
   }
 
   await role.save();
+  clearUserPermCache();
   res.json({
     id: role._id,
     code: role.code,
@@ -529,6 +537,7 @@ export async function updateRolePermissionMatrix(req: Request, res: Response): P
   }
 
   await role.save();
+  clearUserPermCache();
   res.json({
     role: {
       id: role._id,
@@ -800,4 +809,44 @@ export async function deleteSuperAdminUser(req: Request, res: Response): Promise
   user.isActive = false;
   await user.save();
   res.status(200).json({ detail: 'User deactivated.' });
+}
+
+// --- HR Documentation System (Permission-Gated) ---
+let cachedHrDocsHtml: string | null = null;
+let cachedHrDocsMtime = 0;
+
+function resolveHrDocsHtmlPath(): string | null {
+  const candidates = [
+    path.resolve(__dirname, '../data/hr-docs.html'),
+    path.resolve(__dirname, '../../src/data/hr-docs.html'),
+    path.resolve(process.cwd(), 'src/data/hr-docs.html'),
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+export async function getHrDocs(req: Request, res: Response): Promise<void> {
+  const filePath = resolveHrDocsHtmlPath();
+  if (!filePath) {
+    res.status(404).json({ detail: 'HR documentation archive file not found on server.' });
+    return;
+  }
+
+  const stats = fs.statSync(filePath);
+  if (!cachedHrDocsHtml || stats.mtimeMs !== cachedHrDocsMtime) {
+    cachedHrDocsHtml = fs.readFileSync(filePath, 'utf-8');
+    cachedHrDocsMtime = stats.mtimeMs;
+  }
+
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({
+    title: 'FlumenX & Misc Archive — HR Documentation System',
+    version: '1.0',
+    documents_count: 19,
+    html: cachedHrDocsHtml,
+  });
 }

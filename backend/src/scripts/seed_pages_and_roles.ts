@@ -46,6 +46,7 @@ const CANONICAL_PAGES: PageDefinition[] = [
   { moduleCode: 'ANNOUNCEMENTS', title: 'Announcements', routePath: '/admin/announcements', icon: 'Megaphone', sidebarOrder: 22 },
   { moduleCode: 'AUDIT_LOGS', title: 'Audit Logs', routePath: '/admin/audit-logs', icon: 'History', sidebarOrder: 23 },
   { moduleCode: 'SETTINGS_ACCESS', title: 'Settings & Access', routePath: '/settings', icon: 'Settings', sidebarOrder: 24 },
+  { moduleCode: 'HR_DOCS', title: 'HR Documentation', routePath: '/hr-docs', icon: 'BookOpen', sidebarOrder: 26 },
 ];
 
 const CANONICAL_ROLES: RoleDefinition[] = [
@@ -193,7 +194,7 @@ export async function seedPagesAndRoles() {
         if (!existingPageIds.has(pageDoc._id.toString())) {
           customRole.permissions.push({
             page: pageDoc._id,
-            canView: true,
+            canView: pageDef.moduleCode === 'HR_DOCS' ? false : true,
             canCreate: false,
             canEdit: false,
             canDelete: false,

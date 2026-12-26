@@ -49,6 +49,7 @@ export const defaultRoleActionMatrix: Record<string, Record<string, ActionPerms>
     ANNOUNCEMENTS: FULL_ACCESS,
     AUDIT_LOGS: READ_ONLY,
     SETTINGS_ACCESS: READ_ONLY,
+    HR_DOCS: FULL_ACCESS,
   },
   OPERATIONS: {
     COMMAND_CENTER: FULL_ACCESS,

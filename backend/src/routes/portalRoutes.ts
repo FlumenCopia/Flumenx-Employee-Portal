@@ -20,6 +20,7 @@ import {
   updateSuperAdminUser,
   resetSuperAdminUserPassword,
   deleteSuperAdminUser,
+  getHrDocs,
 } from '../controllers/portalController.js';
 import { authenticateToken } from '../middleware/auth.js';
 
@@ -31,6 +32,9 @@ router.use(authenticateToken);
 
 // Navigation for logged-in user
 router.get('/portal/navigation/me/?', getDynamicNavigationMe);
+
+// HR Documentation System (Admin-only by default; view-grantable via Roles matrix)
+router.get('/portal/hr-docs/?', requirePermission('HR_DOCS', 'canView'), getHrDocs);
 
 // Departments
 router.get('/portal/departments/?', getDepartments);

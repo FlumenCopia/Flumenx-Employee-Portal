@@ -13,6 +13,7 @@ const nextConfig: NextConfig = {
       { source: "/admin/projects", destination: "/projects", permanent: false },
       { source: "/admin/leaves", destination: "/leaves", permanent: false },
       { source: "/admin/calendar", destination: "/calendar", permanent: false },
+      { source: "/admin/hr-docs", destination: "/hr-docs", permanent: false },
       { source: "/admin", destination: "/", permanent: false },
 
       { source: "/employee/dashboard", destination: "/", permanent: false },
