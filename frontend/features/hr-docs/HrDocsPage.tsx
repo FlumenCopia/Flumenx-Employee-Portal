@@ -53,7 +53,7 @@ interface Props {
   withoutShell?: boolean;
 }
 
-export function HrDocsPage({ role, withoutShell = false }: Props) {
+function HrDocsContent() {
   const router = useRouter();
   const user = useShellUser();
 
@@ -295,7 +295,7 @@ export function HrDocsPage({ role, withoutShell = false }: Props) {
       : `Master Hub · ${docCount} Documents · v${version}`;
 
   if (user && (denied || !hasAccess)) {
-    const restricted = (
+    return (
       <div style={{ padding: "80px 20px", textAlign: "center", maxWidth: "480px", margin: "0 auto" }}>
         <div
           style={{
@@ -323,7 +323,6 @@ export function HrDocsPage({ role, withoutShell = false }: Props) {
         </button>
       </div>
     );
-    return withoutShell ? restricted : <Shell role={role}>{restricted}</Shell>;
   }
 
   const content = (
@@ -667,5 +666,14 @@ export function HrDocsPage({ role, withoutShell = false }: Props) {
     </div>
   );
 
-  return withoutShell ? content : <Shell role={role}>{content}</Shell>;
+  return content;
+}
+
+export function HrDocsPage({ role, withoutShell = false }: Props) {
+  if (withoutShell) return <HrDocsContent />;
+  return (
+    <Shell role={role}>
+      <HrDocsContent />
+    </Shell>
+  );
 }
